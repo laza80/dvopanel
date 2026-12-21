@@ -170,7 +170,7 @@ fn tar_reader(kind: Kind, f: File) -> Result<Box<dyn Read>, String> {
         Kind::TarBz2 | Kind::Bz2 => Box::new(bzip2::read::MultiBzDecoder::new(r)),
         Kind::TarXz | Kind::Xz => Box::new(xz2::read::XzDecoder::new_multi_decoder(r)),
         Kind::TarZst | Kind::Zst => Box::new(zstd::stream::read::Decoder::new(r).map_err(err)?),
-        _ => return Err("nepodržan format".into()),
+        _ => return Err(crate::i18n::t("nepodržan format").into()),
     })
 }
 
@@ -181,7 +181,7 @@ fn is_tar(k: Kind) -> bool {
 // ------------------------------------------------------------------ listanje
 
 pub fn list(archive: &Path) -> Result<Vec<ArcEntry>, String> {
-    let kind = kind_of(archive).ok_or("Nepoznat format arhive")?;
+    let kind = kind_of(archive).ok_or(crate::i18n::t("Nepoznat format arhive"))?;
     let mut v = Vec::new();
     match kind {
         Kind::Zip => {
@@ -289,7 +289,7 @@ impl ExtractCtx<'_> {
 
     fn write_file(&self, t: &Path, r: &mut dyn Read, mode: Option<u32>, mtime: Option<SystemTime>) -> Result<(), String> {
         if (self.cancelled)() {
-            return Err("Operacija je otkazana.".into());
+            return Err(crate::i18n::t("Operacija je otkazana.").into());
         }
         if let Some(p) = t.parent() {
             fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -299,7 +299,7 @@ impl ExtractCtx<'_> {
                 return Ok(());
             }
             if m.is_dir() {
-                return Err(format!("„{}” je folder", t.display()));
+                return Err(tr!("„{}” je folder", t.display()));
             }
             let _ = fs::remove_file(t);
         }
@@ -310,9 +310,9 @@ impl ExtractCtx<'_> {
             if (self.cancelled)() {
                 drop(w);
                 let _ = fs::remove_file(t);
-                return Err("Operacija je otkazana.".into());
+                return Err(crate::i18n::t("Operacija je otkazana.").into());
             }
-            let n = r.read(&mut buf).map_err(|e| format!("Greška pri čitanju arhive: {e}"))?;
+            let n = r.read(&mut buf).map_err(|e| tr!("Greška pri čitanju arhive: {}", e))?;
             if n == 0 {
                 break;
             }
@@ -336,7 +336,7 @@ impl ExtractCtx<'_> {
 }
 
 pub fn extract(archive: &Path, cx: &ExtractCtx) -> Result<(), String> {
-    let kind = kind_of(archive).ok_or("Nepoznat format arhive")?;
+    let kind = kind_of(archive).ok_or(crate::i18n::t("Nepoznat format arhive"))?;
     match kind {
         Kind::Zip => {
             let mut z = zip::ZipArchive::new(BufReader::new(File::open(archive).map_err(err)?)).map_err(err)?;
@@ -435,7 +435,7 @@ pub fn extract(archive: &Path, cx: &ExtractCtx) -> Result<(), String> {
                     }
                     Some(t) => {
                         if (cx.cancelled)() {
-                            return Err("Operacija je otkazana.".into());
+                            return Err(crate::i18n::t("Operacija je otkazana.").into());
                         }
                         if fs::symlink_metadata(&t).is_ok() {
                             if cx.skip_existing {
@@ -500,7 +500,7 @@ pub fn pack(
                 let mut z = zip::ZipWriter::new(BufWriter::new(file));
                 for (p, name) in &items {
                     if cancelled() {
-                        return Err("Operacija je otkazana.".into());
+                        return Err(crate::i18n::t("Operacija je otkazana.").into());
                     }
                     let md = fs::symlink_metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
                     use std::os::unix::fs::PermissionsExt;
@@ -545,7 +545,7 @@ pub fn pack(
                 b.follow_symlinks(false);
                 for (p, name) in &items {
                     if cancelled() {
-                        return Err("Operacija je otkazana.".into());
+                        return Err(crate::i18n::t("Operacija je otkazana.").into());
                     }
                     let md = fs::symlink_metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
                     if md.is_file() {
@@ -574,7 +574,7 @@ fn copy_progress(p: &Path, w: &mut dyn Write, on_bytes: &dyn Fn(u64), cancelled:
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if cancelled() {
-            return Err("Operacija je otkazana.".into());
+            return Err(crate::i18n::t("Operacija je otkazana.").into());
         }
         let n = r.read(&mut buf).map_err(|e| format!("{}: {e}", p.display()))?;
         if n == 0 {

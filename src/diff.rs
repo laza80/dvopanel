@@ -1,5 +1,6 @@
 //! Poređenje dva fajla po sadržaju (tekst: red po red, binarni: bajt po bajt).
 
+use crate::i18n::t;
 use crate::theme::Palette;
 use crate::util::human_size;
 use eframe::egui::{self, Align, Align2, Color32, FontId, Key, Layout, RichText, ScrollArea, Sense, Ui};
@@ -65,14 +66,10 @@ impl DiffView {
         let b = fs::read(&right).map_err(|e| format!("{}: {e}", right.display()))?;
         if is_binary(&a) || is_binary(&b) {
             v.message = Some(if a == b {
-                "Fajlovi su identični (binarno poređenje).".into()
+                t("Fajlovi su identični (binarno poređenje).").into()
             } else {
                 let pos = a.iter().zip(&b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-                format!(
-                    "Binarni fajlovi se razlikuju, prva razlika na bajtu {pos}.\nVeličine: {} i {}.",
-                    human_size(a.len() as u64),
-                    human_size(b.len() as u64)
-                )
+                tr!("Binarni fajlovi se razlikuju, prva razlika na bajtu {}.\nVeličine: {} i {}.", pos, human_size(a.len() as u64), human_size(b.len() as u64))
             });
             return Ok(v);
         }
@@ -121,9 +118,9 @@ impl DiffView {
         }
         if v.hunks.is_empty() {
             v.message = Some(if a == b {
-                "Fajlovi su identični.".into()
+                t("Fajlovi su identični.").into()
             } else {
-                "Tekst je isti, razlikuju se samo završeci redova ili kodiranje.".into()
+                t("Tekst je isti, razlikuju se samo završeci redova ili kodiranje.").into()
             });
         } else {
             v.scroll_to = Some(v.hunks[0]);
@@ -165,21 +162,21 @@ impl DiffView {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Poređenje sadržaja").strong());
+                    ui.label(RichText::new(t("Poređenje sadržaja")).strong());
                     if !self.hunks.is_empty() {
                         ui.label(
-                            RichText::new(format!("   razlika: {} / {}", self.cur + 1, self.hunks.len())).color(pal.weak),
+                            RichText::new(tr!("   razlika: {} / {}", self.cur + 1, self.hunks.len())).color(pal.weak),
                         );
-                        if ui.button("▲ Prethodna").on_hover_text("Shift+F8").clicked() {
+                        if ui.button(t("▲ Prethodna")).on_hover_text("Shift+F8").clicked() {
                             go(-1, self);
                         }
-                        if ui.button("▼ Sledeća").on_hover_text("F8").clicked() {
+                        if ui.button(t("▼ Sledeća")).on_hover_text("F8").clicked() {
                             go(1, self);
                         }
-                        ui.toggle_value(&mut self.only_changes, "Samo razlike");
+                        ui.toggle_value(&mut self.only_changes, t("Samo razlike"));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Zatvori  (Esc)").clicked() {
+                        if ui.button(t("Zatvori  (Esc)")).clicked() {
                             close = true;
                         }
                     });
@@ -271,7 +268,7 @@ fn binary_compare(a: &std::path::Path, b: &std::path::Path, la: u64, lb: u64) ->
             nb += n;
         }
         if let Some(p) = ba[..na.min(nb)].iter().zip(&bb[..na.min(nb)]).position(|(x, y)| x != y) {
-            return Ok(format!("Fajlovi se razlikuju, prva razlika na bajtu {}.", off + p as u64));
+            return Ok(tr!("Fajlovi se razlikuju, prva razlika na bajtu {}.", off + p as u64));
         }
         if na != nb || na == 0 {
             break;
@@ -279,8 +276,8 @@ fn binary_compare(a: &std::path::Path, b: &std::path::Path, la: u64, lb: u64) ->
         off += na as u64;
     }
     Ok(if la == lb {
-        "Fajlovi su identični.".into()
+        t("Fajlovi su identični.").into()
     } else {
-        format!("Fajlovi se razlikuju po veličini ({} i {}).", human_size(la), human_size(lb))
+        tr!("Fajlovi se razlikuju po veličini ({} i {}).", human_size(la), human_size(lb))
     })
 }

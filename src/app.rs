@@ -1,4 +1,5 @@
 use crate::archive::{self, PackFormat};
+use crate::i18n::t;
 use crate::diff::DiffView;
 use crate::drives::{self, Drive};
 use crate::ops::{self, Job, JobKind, OpError, Policy, Progress, RootMode};
@@ -84,6 +85,7 @@ pub struct App {
     bookmarks: Vec<PathBuf>,
     show_hidden: bool,
     dark: bool,
+    xmas: bool,
     dialog: Dialog,
     running: Option<Running>,
     queue: Vec<Job>,
@@ -108,6 +110,8 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let home = util::home();
         let (mut left, mut right, mut hidden, mut dark) = (home.clone(), home.clone(), false, true);
+        let mut xmas = false;
+        let mut lang = crate::i18n::Lang::En;
         let mut bookmarks = Vec::new();
         let mut update_checked = 0u64;
         if let Ok(s) = fs::read_to_string(state_file()) {
@@ -118,6 +122,8 @@ impl App {
                         "right" => right = PathBuf::from(v),
                         "hidden" => hidden = v == "1",
                         "dark" => dark = v == "1",
+                        "xmas" => xmas = v == "1",
+                        "lang" => lang = if v == "sr" { crate::i18n::Lang::Sr } else { crate::i18n::Lang::En },
                         "bookmark" => bookmarks.push(PathBuf::from(v)),
                         "update_checked" => update_checked = v.parse().unwrap_or(0),
                         _ => {}
@@ -126,7 +132,8 @@ impl App {
             }
         }
         theme::load_fonts(&cc.egui_ctx);
-        theme::apply(&cc.egui_ctx, dark);
+        crate::i18n::set_lang(lang);
+        theme::apply(&cc.egui_ctx, dark, xmas);
         let updater = Updater::new();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         if now.saturating_sub(update_checked) >= 20 * 3600 {
@@ -142,6 +149,7 @@ impl App {
             bookmarks,
             show_hidden: hidden,
             dark,
+            xmas,
             dialog: Dialog::None,
             running: None,
             queue: Vec::new(),
@@ -169,6 +177,7 @@ impl App {
             s.push_str(&format!("bookmark={}\n", b.display()));
         }
         s.push_str(&format!("update_checked={}\n", self.update_checked));
+        s.push_str(&format!("xmas={}\nlang={}\n", self.xmas as u8, if crate::i18n::lang() == crate::i18n::Lang::Sr { "sr" } else { "en" }));
         if s != self.saved_state {
             let f = state_file();
             if let Some(d) = f.parent() {
@@ -191,7 +200,7 @@ impl App {
 
     fn open_external(&mut self, f: &std::path::Path) {
         if !spawn_detached(Command::new("xdg-open").arg(f)) {
-            self.message("Greška", "Ne mogu da pokrenem xdg-open.", None);
+            self.message(t("Greška"), t("Ne mogu da pokrenem xdg-open."), None);
         }
     }
 
@@ -205,12 +214,12 @@ impl App {
             Cmd::Copy | Cmd::Move => {
                 if self.panes[a].is_archive() {
                     if c == Cmd::Move {
-                        self.message("Arhiva", "Iz arhive se može samo kopirati (raspakovati).", None);
+                        self.message(t("Arhiva"), t("Iz arhive se može samo kopirati (raspakovati)."), None);
                         return;
                     }
                     if let Some((archive, items, base, total)) = self.panes[a].archive_targets() {
                         if !self.panes[other].is_fs() {
-                            self.message("Ne može", "Odredište mora biti običan folder.", None);
+                            self.message(t("Ne može"), t("Odredište mora biti običan folder."), None);
                             return;
                         }
                         self.dialog = Dialog::ExtractTo {
@@ -225,7 +234,7 @@ impl App {
                     return;
                 }
                 if self.panes[other].is_archive() {
-                    self.message("Arhiva", "U otvorenu arhivu se ne može kopirati.\nZa pravljenje arhive koristi Spakuj (Alt+F5).", None);
+                    self.message(t("Arhiva"), t("U otvorenu arhivu se ne može kopirati.\nZa pravljenje arhive koristi Spakuj (Alt+F5)."), None);
                     return;
                 }
                 let sources = self.panes[a].targets();
@@ -241,7 +250,7 @@ impl App {
             }
             Cmd::Delete | Cmd::DeletePermanent => {
                 if self.panes[a].is_archive() {
-                    self.message("Arhiva", "Arhiva je otvorena samo za čitanje.", None);
+                    self.message(t("Arhiva"), t("Arhiva je otvorena samo za čitanje."), None);
                     return;
                 }
                 let sources = self.panes[a].targets();
@@ -251,7 +260,7 @@ impl App {
             }
             Cmd::Mkdir => {
                 if !self.panes[a].is_fs() {
-                    self.message("Ne može", "Novi folder se pravi samo u običnom folderu.", None);
+                    self.message(t("Ne može"), t("Novi folder se pravi samo u običnom folderu."), None);
                     return;
                 }
                 self.dialog = Dialog::Mkdir { parent: self.panes[a].path.clone(), name: String::new(), focus: true };
@@ -263,7 +272,7 @@ impl App {
                     || spawn_detached(Command::new("x-terminal-emulator").current_dir(&dir))
                     || spawn_detached(Command::new("gnome-terminal").arg("--working-directory").arg(&dir));
                 if !ok {
-                    self.message("Greška", "Nije pronađen terminal (konsole).", None);
+                    self.message(t("Greška"), t("Nije pronađen terminal (konsole)."), None);
                 }
             }
             Cmd::Open => match self.panes[a].activate_cursor(sh, &self.ctx) {
@@ -329,7 +338,7 @@ impl App {
                     if self.panes[a].is_archive() {
                         self.exec(Cmd::Copy);
                     } else {
-                        self.message("Raspakivanje", "Izaberi jednu ili više arhiva.", None);
+                        self.message(t("Raspakivanje"), t("Izaberi jednu ili više arhiva."), None);
                     }
                     return;
                 }
@@ -369,7 +378,7 @@ impl App {
     fn clip_paste(&mut self, text: Option<String>) {
         let a = self.active;
         if !self.panes[a].is_fs() {
-            self.message("Nalepi", "Nalepiti se može samo u običan folder.", None);
+            self.message(t("Nalepi"), t("Nalepiti se može samo u običan folder."), None);
             return;
         }
         let dest = self.panes[a].path.clone();
@@ -461,8 +470,8 @@ impl App {
         };
         let Some(((pl, l), (pr, r))) = pair else {
             self.message(
-                "Poređenje sadržaja",
-                "Postavi kursor na fajl u levom i fajl u desnom panelu,\nili označi tačno dva fajla u jednom panelu.",
+                t("Poređenje sadržaja"),
+                t("Postavi kursor na fajl u levom i fajl u desnom panelu,\nili označi tačno dva fajla u jednom panelu."),
                 None,
             );
             return;
@@ -478,13 +487,13 @@ impl App {
                 v.right = r.path.clone();
                 self.diff = Some(v);
             }
-            Err(e) => self.message("Greška", &e, None),
+            Err(e) => self.message(t("Greška"), &e, None),
         }
     }
 
     fn compare_dirs(&mut self) {
         if self.panes.iter().any(|p| p.is_archive()) {
-            self.message("Poređenje foldera", "Radi samo za obične foldere.", None);
+            self.message(t("Poređenje foldera"), t("Radi samo za obične foldere."), None);
             return;
         }
         type Info = (bool, u64, Option<std::time::SystemTime>);
@@ -516,38 +525,36 @@ impl App {
         self.panes[0].select_names(&sl);
         self.panes[1].select_names(&sr);
         let msg = if nl + nr == 0 {
-            "Folderi su isti (po imenu, veličini i datumu).".to_string()
+            t("Folderi su isti (po imenu, veličini i datumu).").to_string()
         } else {
-            format!(
-                "Označeno levo: {nl}, desno: {nr}.\nOznačeni su fajlovi koji postoje samo na jednoj strani,\nili su noviji/drugačiji od para na drugoj strani."
-            )
+            tr!("Označeno levo: {}, desno: {}.\nOznačeni su fajlovi koji postoje samo na jednoj strani,\nili su noviji/drugačiji od para na drugoj strani.", nl, nr)
         };
-        self.message("Poređenje foldera", &msg, None);
+        self.message(t("Poređenje foldera"), &msg, None);
     }
 
     fn validate(job: &Job) -> Result<(), String> {
         if matches!(job.kind, JobKind::Copy | JobKind::Move) {
             if !job.dest.is_dir() {
-                return Err(format!("Odredišni folder ne postoji:\n{}", job.dest.display()));
+                return Err(tr!("Odredišni folder ne postoji:\n{}", job.dest.display()));
             }
             let dest_c = fs::canonicalize(&job.dest).unwrap_or(job.dest.clone());
             for s in &job.sources {
                 let parent = s.parent().map(|p| fs::canonicalize(p).unwrap_or(p.to_path_buf()));
                 if parent.as_deref() == Some(dest_c.as_path()) {
-                    return Err("Izvor i odredište su isti folder.".into());
+                    return Err(t("Izvor i odredište su isti folder.").into());
                 }
                 let sc = fs::canonicalize(s).unwrap_or(s.clone());
                 if s.is_dir() && dest_c.starts_with(&sc) {
-                    return Err(format!("Folder „{}” ne može da se kopira u samog sebe.", s.display()));
+                    return Err(tr!("Folder „{}” ne može da se kopira u samog sebe.", s.display()));
                 }
             }
         }
         if let JobKind::Pack { .. } = job.kind {
             if !job.dest.parent().is_some_and(|p| p.is_dir()) {
-                return Err("Odredišni folder ne postoji.".into());
+                return Err(t("Odredišni folder ne postoji.").into());
             }
             if job.sources.iter().any(|s| job.dest.starts_with(s)) {
-                return Err("Arhiva ne može da se napravi unutar foldera koji se pakuje.".into());
+                return Err(t("Arhiva ne može da se napravi unutar foldera koji se pakuje.").into());
             }
         }
         Ok(())
@@ -556,7 +563,7 @@ impl App {
     /// Ulazna tačka za svaku operaciju: provera, konflikti, prava, pokretanje.
     fn submit(&mut self, mut job: Job) {
         if let Err(m) = Self::validate(&job) {
-            self.message("Ne može", &m, None);
+            self.message(t("Ne može"), &m, None);
             return;
         }
         if job.policy == Policy::Ask {
@@ -650,9 +657,9 @@ impl App {
                 self.queue.clear();
                 if auth_fail && matches!(r.root, Some(RootMode::Sudo(_))) {
                     self.dialog = Dialog::SudoPass { job: r.job, pw: String::new(), error: Some(msg), focus: true };
-                } else if msg != "Operacija je otkazana." {
+                } else if msg != t("Operacija je otkazana.") {
                     let retry = if perm && r.root.is_none() { Some(r.job) } else { None };
-                    self.message("Greška", &msg, retry);
+                    self.message(t("Greška"), &msg, retry);
                 }
             }
         }
@@ -815,7 +822,7 @@ impl App {
     // ------------------------------------------------------------ dijalozi
 
     fn dialogs(&mut self) {
-        let pal = palette(self.dark);
+        let pal = palette(self.dark, self.xmas);
         let ctx = self.ctx.clone();
 
         if let Some(r) = &self.running {
@@ -832,13 +839,7 @@ impl App {
                 },
                 st.indeterminate,
                 if st.total_bytes > 0 {
-                    format!(
-                        "{} od {}   ·   {} / {} fajlova",
-                        human_size(st.done_bytes),
-                        human_size(st.total_bytes),
-                        st.done_files,
-                        st.total_files
-                    )
+                    tr!("{} od {}   ·   {} / {} fajlova", human_size(st.done_bytes), human_size(st.total_bytes), st.done_files, st.total_files)
                 } else {
                     format!("{} / {}", st.done_files, st.total_files)
                 },
@@ -857,7 +858,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         if is_root {
-                            ui.label("🔒 administratorski režim");
+                            ui.label(t("🔒 administratorski režim"));
                         }
                     });
                 } else {
@@ -867,7 +868,7 @@ impl App {
                 if !is_root {
                     ui.add_space(6.0);
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        if ui.button("Otkaži").clicked() {
+                        if ui.button(t("Otkaži")).clicked() {
                             prog.cancel.store(true, Ordering::Relaxed);
                         }
                     });
@@ -888,15 +889,15 @@ impl App {
                 let mut act = Act::Keep;
                 modal("copymove", &pal).show(&ctx, |ui| {
                     ui.set_width(520.0);
-                    ui.heading(if *mv { "Premeštanje" } else { "Kopiranje" });
+                    ui.heading(if *mv { t("Premeštanje") } else { t("Kopiranje") });
                     ui.add_space(4.0);
                     ui.label(describe(sources));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("U folder:").color(pal.weak));
+                    ui.label(RichText::new(t("U folder:")).color(pal.weak));
                     let r = ui.add(TextEdit::singleline(dest).desired_width(f32::INFINITY));
                     focus_once(&r, focus);
                     ui.add_space(10.0);
-                    let ok = buttons(ui, if *mv { "Premesti" } else { "Kopiraj" }, &pal, false);
+                    let ok = buttons(ui, if *mv { t("Premesti") } else { t("Kopiraj") }, &pal, false);
                     if ok == Some(true) || (enter && r.lost_focus()) {
                         act = Act::Submit(Job::new(
                             if *mv { JobKind::Move } else { JobKind::Copy },
@@ -915,17 +916,17 @@ impl App {
                 let mut act = Act::Keep;
                 modal("extractto", &pal).show(&ctx, |ui| {
                     ui.set_width(520.0);
-                    ui.heading("Raspakivanje iz arhive");
+                    ui.heading(t("Raspakivanje iz arhive"));
                     ui.add_space(4.0);
                     let names: Vec<String> = items.iter().map(|i| i.rsplit('/').next().unwrap_or(i).to_string()).collect();
-                    ui.label(if names.len() == 1 { format!("„{}”", names[0]) } else { format!("{} stavki: {}", names.len(), names.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) });
-                    ui.label(RichText::new(format!("iz {}", archive.display())).small().color(pal.weak));
+                    ui.label(if names.len() == 1 { tr!("„{}”", names[0]) } else { tr!("{} stavki: {}", names.len(), names.iter().take(6).cloned().collect::<Vec<_>>().join(", ")) });
+                    ui.label(RichText::new(tr!("iz {}", archive.display())).small().color(pal.weak));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("U folder:").color(pal.weak));
+                    ui.label(RichText::new(t("U folder:")).color(pal.weak));
                     let r = ui.add(TextEdit::singleline(dest).desired_width(f32::INFINITY));
                     focus_once(&r, focus);
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Raspakuj", &pal, false);
+                    let ok = buttons(ui, t("Raspakuj"), &pal, false);
                     if ok == Some(true) || (enter && r.lost_focus()) {
                         act = Act::Submit(Job::new(
                             JobKind::Extract { archive: archive.clone(), items: items.clone(), base: base.clone(), total: *total },
@@ -944,11 +945,11 @@ impl App {
                 let mut act = Act::Keep;
                 modal("pack", &pal).show(&ctx, |ui| {
                     ui.set_width(540.0);
-                    ui.heading("Pakovanje");
+                    ui.heading(t("Pakovanje"));
                     ui.add_space(4.0);
                     ui.label(describe(sources));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Ime arhive:").color(pal.weak));
+                    ui.label(RichText::new(t("Ime arhive:")).color(pal.weak));
                     let r = ui.horizontal(|ui| {
                         let r = ui.add(TextEdit::singleline(name).desired_width(ui.available_width() - 80.0));
                         ui.label(RichText::new(format.ext()).strong());
@@ -957,16 +958,16 @@ impl App {
                     focus_once(&r, focus);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Format:").color(pal.weak));
+                        ui.label(RichText::new(t("Format:")).color(pal.weak));
                         for f in PackFormat::ALL {
                             ui.selectable_value(format, f, &f.ext()[1..]);
                         }
                     });
                     ui.add_space(4.0);
-                    ui.label(RichText::new("U folder:").color(pal.weak));
+                    ui.label(RichText::new(t("U folder:")).color(pal.weak));
                     ui.add(TextEdit::singleline(dir).desired_width(f32::INFINITY));
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Spakuj", &pal, false);
+                    let ok = buttons(ui, t("Spakuj"), &pal, false);
                     let n = name.trim();
                     if (ok == Some(true) || (enter && r.lost_focus())) && !n.is_empty() && !n.contains('/') {
                         act = Act::Submit(Job::new(
@@ -986,17 +987,17 @@ impl App {
                 let mut act = Act::Keep;
                 modal("unpack", &pal).show(&ctx, |ui| {
                     ui.set_width(520.0);
-                    ui.heading("Raspakivanje");
+                    ui.heading(t("Raspakivanje"));
                     ui.add_space(4.0);
                     ui.label(describe(archives));
                     ui.add_space(8.0);
-                    ui.label(RichText::new("U folder:").color(pal.weak));
+                    ui.label(RichText::new(t("U folder:")).color(pal.weak));
                     ui.add(TextEdit::singleline(dest).desired_width(f32::INFINITY));
                     ui.add_space(4.0);
-                    ui.checkbox(subfolder, "Svaku arhivu u poseban folder (po imenu arhive)");
-                    ui.checkbox(overwrite, "Prepiši postojeće fajlove");
+                    ui.checkbox(subfolder, t("Svaku arhivu u poseban folder (po imenu arhive)"));
+                    ui.checkbox(overwrite, t("Prepiši postojeće fajlove"));
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Raspakuj", &pal, false);
+                    let ok = buttons(ui, t("Raspakuj"), &pal, false);
                     if ok == Some(true) || enter {
                         let base = expand(dest);
                         let jobs = archives
@@ -1023,13 +1024,13 @@ impl App {
                 let mut act = Act::Keep;
                 modal("delete", &pal).show(&ctx, |ui| {
                     ui.set_width(480.0);
-                    ui.heading("Brisanje");
+                    ui.heading(t("Brisanje"));
                     ui.add_space(4.0);
                     ui.label(describe(sources));
                     ui.add_space(6.0);
-                    ui.checkbox(permanent, "Obriši trajno (bez otpada)");
+                    ui.checkbox(permanent, t("Obriši trajno (bez otpada)"));
                     ui.add_space(10.0);
-                    let label = if *permanent { "Obriši trajno" } else { "Premesti u otpad" };
+                    let label = if *permanent { t("Obriši trajno") } else { t("Premesti u otpad") };
                     let ok = buttons(ui, label, &pal, *permanent);
                     if ok == Some(true) || enter {
                         act = Act::Submit(Job::new(JobKind::Delete { permanent: *permanent }, sources.clone(), PathBuf::new(), Policy::Overwrite));
@@ -1044,14 +1045,14 @@ impl App {
                 let mut act = Act::Keep;
                 modal("mkdir", &pal).show(&ctx, |ui| {
                     ui.set_width(440.0);
-                    ui.heading("Novi folder");
+                    ui.heading(t("Novi folder"));
                     ui.add_space(6.0);
-                    let r = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY).hint_text("ime"));
+                    let r = ui.add(TextEdit::singleline(name).desired_width(f32::INFINITY).hint_text(t("ime")));
                     focus_once(&r, focus);
                     let n = name.trim();
                     let valid = !n.is_empty() && !n.contains('/') && n != "." && n != "..";
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Napravi", &pal, false);
+                    let ok = buttons(ui, t("Napravi"), &pal, false);
                     if (ok == Some(true) || (enter && r.lost_focus())) && valid {
                         act = Act::Submit(Job::new(JobKind::Mkdir, vec![], parent.join(n), Policy::Skip));
                     } else if ok == Some(false) || esc {
@@ -1065,28 +1066,24 @@ impl App {
                 let mut act = Act::Keep;
                 modal("conflict", &pal).show(&ctx, |ui| {
                     ui.set_width(500.0);
-                    ui.heading("Već postoji");
+                    ui.heading(t("Već postoji"));
                     ui.add_space(4.0);
-                    ui.label(format!(
-                        "U odredištu već postoji {} {}:",
-                        conflicts.len(),
-                        if conflicts.len() == 1 { "stavka" } else { "stavki" }
-                    ));
+                    ui.label(tr!("U odredištu već postoji {} {}:", conflicts.len(), if conflicts.len() == 1 { t("stavka") } else { t("stavki") }));
                     list_paths(ui, conflicts, &pal);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Prepiši").clicked() {
+                        if ui.button(t("Prepiši")).clicked() {
                             let mut j = job.clone();
                             j.policy = Policy::Overwrite;
                             act = Act::Submit(j);
                         }
-                        if !matches!(job.kind, JobKind::Pack { .. }) && ui.button("Preskoči postojeće").clicked() {
+                        if !matches!(job.kind, JobKind::Pack { .. }) && ui.button(t("Preskoči postojeće")).clicked() {
                             let mut j = job.clone();
                             j.policy = Policy::Skip;
                             act = Act::Submit(j);
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Otkaži").clicked() || esc {
+                            if ui.button(t("Otkaži")).clicked() || esc {
                                 act = Act::Close;
                             }
                         });
@@ -1100,25 +1097,25 @@ impl App {
                 let has_pk = self.has_pkexec;
                 modal("needroot", &pal).show(&ctx, |ui| {
                     ui.set_width(540.0);
-                    ui.heading("🔒 Potrebna su administratorska prava");
+                    ui.heading(t("🔒 Potrebna su administratorska prava"));
                     ui.add_space(6.0);
-                    ui.label(format!("Nemate dozvolu za upis u „{}”.", job.blocked_dir().display()));
+                    ui.label(tr!("Nemate dozvolu za upis u „{}”.", job.blocked_dir().display()));
                     if matches!(job.kind, JobKind::Delete { .. }) {
-                        ui.label(RichText::new("Brisanje kao administrator je trajno (bez otpada).").color(pal.danger));
+                        ui.label(RichText::new(t("Brisanje kao administrator je trajno (bez otpada).")).color(pal.danger));
                     }
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Biće izvršeno:").small().color(pal.weak));
+                    ui.label(RichText::new(t("Biće izvršeno:")).small().color(pal.weak));
                     Frame::new().fill(pal.input).corner_radius(6).inner_margin(Margin::same(8)).show(ui, |ui| {
                         ui.add(egui::Label::new(RichText::new(job.root_preview()).monospace()).wrap());
                     });
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(if has_pk { "Sistem će tražiti vašu lozinku (pkexec)." } else { "Tražiće se vaša sudo lozinka." })
+                        RichText::new(if has_pk { t("Sistem će tražiti vašu lozinku (pkexec).") } else { t("Tražiće se vaša sudo lozinka.") })
                             .small()
                             .color(pal.weak),
                     );
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Nastavi kao administrator", &pal, false);
+                    let ok = buttons(ui, t("Nastavi kao administrator"), &pal, false);
                     if ok == Some(true) {
                         act = Act::Root(job.clone());
                     } else if ok == Some(false) || esc {
@@ -1132,15 +1129,15 @@ impl App {
                 let mut act = Act::Keep;
                 modal("sudo", &pal).show(&ctx, |ui| {
                     ui.set_width(420.0);
-                    ui.heading("🔒 sudo lozinka");
+                    ui.heading(t("🔒 sudo lozinka"));
                     ui.add_space(6.0);
-                    let r = ui.add(TextEdit::singleline(pw).password(true).desired_width(f32::INFINITY).hint_text("lozinka"));
+                    let r = ui.add(TextEdit::singleline(pw).password(true).desired_width(f32::INFINITY).hint_text(t("lozinka")));
                     focus_once(&r, focus);
                     if let Some(e) = error {
                         ui.label(RichText::new(e.as_str()).color(pal.danger));
                     }
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Potvrdi", &pal, false);
+                    let ok = buttons(ui, t("Potvrdi"), &pal, false);
                     if ok == Some(true) || (enter && r.lost_focus()) {
                         act = Act::Sudo(job.clone(), std::mem::take(pw));
                     } else if ok == Some(false) || esc {
@@ -1155,16 +1152,16 @@ impl App {
                 let mut act = Act::Keep;
                 modal("update", &pal).show(&ctx, |ui| {
                     ui.set_width(440.0);
-                    ui.heading("Nova verzija Dvopanela");
+                    ui.heading(t("Nova verzija Dvopanela"));
                     ui.add_space(6.0);
-                    ui.label(format!("Dostupna je verzija {version} (trenutna: {}).", update::VERSION));
+                    ui.label(tr!("Dostupna je verzija {} (trenutna: {}).", version, update::VERSION));
                     ui.label(
-                        RichText::new(format!("Spisak izmena: github.com/{}/releases", update::REPO))
+                        RichText::new(tr!("Spisak izmena: github.com/{}/releases", update::REPO))
                             .small()
                             .color(pal.weak),
                     );
                     ui.add_space(10.0);
-                    let ok = buttons(ui, "Preuzmi i instaliraj", &pal, false);
+                    let ok = buttons(ui, t("Preuzmi i instaliraj"), &pal, false);
                     if ok == Some(true) {
                         self.updater.download(version.clone(), ctx.clone());
                         act = Act::Close;
@@ -1186,14 +1183,14 @@ impl App {
                     ui.horizontal(|ui| {
                         if let Some(j) = retry_root {
                             if ui
-                                .add(Button::new(RichText::new("🔒 Ponovi kao administrator").color(egui::Color32::WHITE)).fill(pal.accent))
+                                .add(Button::new(RichText::new(t("🔒 Ponovi kao administrator")).color(egui::Color32::WHITE)).fill(pal.accent))
                                 .clicked()
                             {
                                 act = Act::Root(j.clone());
                             }
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("U redu").clicked() || esc || (enter && retry_root.is_none()) {
+                            if ui.button(t("U redu")).clicked() || esc || (enter && retry_root.is_none()) {
                                 act = Act::Close;
                             }
                         });
@@ -1225,7 +1222,7 @@ impl App {
         if !self.search.open {
             return;
         }
-        let pal = palette(self.dark);
+        let pal = palette(self.dark, self.xmas);
         let ctx = self.ctx.clone();
         let mut close = false;
         let mut goto: Option<PathBuf> = None;
@@ -1239,15 +1236,15 @@ impl App {
         let enter = ctx.input(|i| i.key_pressed(Key::Enter));
         modal("search", &pal).show(&ctx, |ui| {
             ui.set_width(760.0);
-            ui.heading("Pretraga");
+            ui.heading(t("Pretraga"));
             ui.add_space(6.0);
             let mut start = false;
             egui::Grid::new("sgrid").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                ui.label(RichText::new("Traži u:").color(pal.weak));
+                ui.label(RichText::new(t("Traži u:")).color(pal.weak));
                 ui.add(TextEdit::singleline(&mut s.root).desired_width(600.0));
                 ui.end_row();
-                ui.label(RichText::new("Ime fajla:").color(pal.weak));
-                let r = ui.add(TextEdit::singleline(&mut s.name).desired_width(600.0).hint_text("npr. *.rs; *.toml  ili deo imena (prazno = sve)"));
+                ui.label(RichText::new(t("Ime fajla:")).color(pal.weak));
+                let r = ui.add(TextEdit::singleline(&mut s.name).desired_width(600.0).hint_text(t("npr. *.rs; *.toml  ili deo imena (prazno = sve)")));
                 if s.focus {
                     r.request_focus();
                     s.focus = false;
@@ -1256,31 +1253,31 @@ impl App {
                     start = true;
                 }
                 ui.end_row();
-                ui.label(RichText::new("Sadrži tekst:").color(pal.weak));
-                let r = ui.add(TextEdit::singleline(&mut s.content).desired_width(600.0).hint_text("prazno = ne traži po sadržaju"));
+                ui.label(RichText::new(t("Sadrži tekst:")).color(pal.weak));
+                let r = ui.add(TextEdit::singleline(&mut s.content).desired_width(600.0).hint_text(t("prazno = ne traži po sadržaju")));
                 if r.lost_focus() && enter {
                     start = true;
                 }
                 ui.end_row();
                 ui.label("");
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut s.subdirs, "Podfolderi");
-                    ui.checkbox(&mut s.hidden, "Skriveni fajlovi");
-                    ui.checkbox(&mut s.case, "Razlikuj velika i mala slova");
+                    ui.checkbox(&mut s.subdirs, t("Podfolderi"));
+                    ui.checkbox(&mut s.hidden, t("Skriveni fajlovi"));
+                    ui.checkbox(&mut s.case, t("Razlikuj velika i mala slova"));
                 });
                 ui.end_row();
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if running {
-                    if ui.button("■ Zaustavi").clicked() {
+                    if ui.button(t("■ Zaustavi")).clicked() {
                         if let Some(st) = &s.state {
                             st.cancel.store(true, Ordering::Relaxed);
                         }
                     }
                     ui.spinner();
                 } else if ui
-                    .add(Button::new(RichText::new("🔎 Traži").color(egui::Color32::WHITE)).fill(pal.accent).min_size(egui::vec2(90.0, 28.0)))
+                    .add(Button::new(RichText::new(t("🔎 Traži")).color(egui::Color32::WHITE)).fill(pal.accent).min_size(egui::vec2(90.0, 28.0)))
                     .clicked()
                 {
                     start = true;
@@ -1289,9 +1286,9 @@ impl App {
                     let n = st.results.lock().unwrap().len();
                     let scanned = st.scanned.load(Ordering::Relaxed);
                     let txt = if running {
-                        format!("pronađeno {n}, pregledano {scanned} …  {}", st.current.lock().unwrap())
+                        tr!("pronađeno {}, pregledano {} …  {}", n, scanned, st.current.lock().unwrap())
                     } else {
-                        format!("pronađeno {n}, pregledano {scanned}")
+                        tr!("pronađeno {}, pregledano {}", n, scanned)
                     };
                     ui.add(egui::Label::new(RichText::new(txt).small().color(pal.weak)).truncate());
                 }
@@ -1343,14 +1340,14 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let has_sel = s.sel.is_some_and(|i| i < results.len());
-                if ui.add_enabled(has_sel, Button::new("Idi na fajl")).clicked() {
+                if ui.add_enabled(has_sel, Button::new(t("Idi na fajl"))).clicked() {
                     goto = s.sel.map(|i| results[i].clone());
                 }
-                if ui.add_enabled(!results.is_empty() && !running, Button::new("Prikaži u panelu")).on_hover_text("Rezultati kao lista u aktivnom panelu — mogu da se kopiraju, brišu…").clicked() {
+                if ui.add_enabled(!results.is_empty() && !running, Button::new(t("Prikaži u panelu"))).on_hover_text(t("Rezultati kao lista u aktivnom panelu — mogu da se kopiraju, brišu…")).clicked() {
                     feed = true;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Zatvori").clicked() || esc {
+                    if ui.button(t("Zatvori")).clicked() || esc {
                         close = true;
                     }
                 });
@@ -1368,11 +1365,11 @@ impl App {
         if feed {
             let st = self.search.state.as_ref().unwrap();
             let items = st.results.lock().unwrap().clone();
-            let mut title = format!("„{}”", if self.search.name.is_empty() { "*" } else { &self.search.name });
+            let mut title = tr!("„{}”", if self.search.name.is_empty() { "*" } else { &self.search.name });
             if !self.search.content.is_empty() {
-                title.push_str(&format!(" sa tekstom „{}”", self.search.content));
+                title.push_str(&tr!(" sa tekstom „{}”", self.search.content));
             }
-            title.push_str(&format!(" · {} rezultata", items.len()));
+            title.push_str(&tr!(" · {} rezultata", items.len()));
             self.panes[a].show_results(title, items, expand(&self.search.root), sh);
             close = true;
         }
@@ -1391,6 +1388,11 @@ impl App {
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let full = ui.max_rect();
         let drag = ui.interact(full, Id::unique("titlebar"), Sense::click_and_drag());
+        if self.xmas {
+            let time = ctx.input(|i| i.time);
+            theme::paint_xmas(ui.painter(), full, time, self.dark);
+            ctx.request_repaint_after(Duration::from_millis(80));
+        }
         if drag.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
         } else if drag.drag_started_by(PointerButton::Primary) && !self.near_edge(&ctx) {
@@ -1424,20 +1426,20 @@ impl App {
                 match self.updater.state() {
                     update::State::Available(v) => {
                         if ui
-                            .add(Button::new(RichText::new(format!("⬆ Nova verzija {v}")).color(egui::Color32::WHITE)).fill(pal.accent))
+                            .add(Button::new(RichText::new(tr!("⬆ Nova verzija {}", v)).color(egui::Color32::WHITE)).fill(pal.accent))
                             .clicked()
                         {
                             self.dialog = Dialog::Update { version: v };
                         }
                     }
                     update::State::Downloading(_) => {
-                        ui.label(RichText::new("preuzimam novu verziju…").small().color(pal.weak));
+                        ui.label(RichText::new(t("preuzimam novu verziju…")).small().color(pal.weak));
                         ui.spinner();
                     }
                     update::State::Ready(v) => {
                         if ui
-                            .add(Button::new(RichText::new(format!("↻ Restartuj za {v}")).color(egui::Color32::WHITE)).fill(pal.accent))
-                            .on_hover_text("Nova verzija je instalirana")
+                            .add(Button::new(RichText::new(tr!("↻ Restartuj za {}", v)).color(egui::Color32::WHITE)).fill(pal.accent))
+                            .on_hover_text(t("Nova verzija je instalirana"))
                             .clicked()
                             && update::restart()
                         {
@@ -1446,19 +1448,35 @@ impl App {
                     }
                     update::State::Error(e) => {
                         *self.updater.st.lock().unwrap() = update::State::Idle;
-                        self.message("Ažuriranje", &e, None);
+                        self.message(t("Ažuriranje"), &e, None);
                     }
                     _ => {}
                 }
                 if ui
                     .add(Button::new(if self.dark { "☀" } else { "🌙" }).frame(false).min_size(egui::vec2(28.0, 26.0)))
-                    .on_hover_text("Svetla / tamna tema")
+                    .on_hover_text(t("Svetla / tamna tema"))
                     .clicked()
                 {
                     self.dark = !self.dark;
-                    theme::apply(&ctx, self.dark);
+                    theme::apply(&ctx, self.dark, self.xmas);
                 }
-                if ui.selectable_label(self.show_hidden, "Skriveni fajlovi").on_hover_text("Ctrl+H").clicked() {
+                if ui
+                    .add(Button::new(RichText::new("❄").color(if self.xmas { pal.accent } else { pal.weak })).frame(false).min_size(egui::vec2(28.0, 26.0)))
+                    .on_hover_text(t("Božićna tema"))
+                    .clicked()
+                {
+                    self.xmas = !self.xmas;
+                    theme::apply(&ctx, self.dark, self.xmas);
+                }
+                let is_sr = crate::i18n::lang() == crate::i18n::Lang::Sr;
+                if ui
+                    .add(Button::new(RichText::new(if is_sr { "SR" } else { "EN" }).small().strong()).min_size(egui::vec2(30.0, 22.0)))
+                    .on_hover_text(t("Jezik: srpski / engleski"))
+                    .clicked()
+                {
+                    crate::i18n::set_lang(if is_sr { crate::i18n::Lang::En } else { crate::i18n::Lang::Sr });
+                }
+                if ui.selectable_label(self.show_hidden, t("Skriveni fajlovi")).on_hover_text("Ctrl+H").clicked() {
                     self.show_hidden = !self.show_hidden;
                     self.reload_all();
                 }
@@ -1513,18 +1531,18 @@ impl App {
             ui.spacing_mut().item_spacing.x = 5.0;
             let groups: [&[(&str, &str, Cmd)]; 2] = [
                 &[
-                    ("F2", "Preimenuj", Cmd::Rename),
-                    ("F5", "Kopiraj", Cmd::Copy),
-                    ("F6", "Premesti", Cmd::Move),
-                    ("F7", "Novi folder", Cmd::Mkdir),
-                    ("F8", "Obriši", Cmd::Delete),
+                    ("F2", t("Preimenuj"), Cmd::Rename),
+                    ("F5", t("Kopiraj"), Cmd::Copy),
+                    ("F6", t("Premesti"), Cmd::Move),
+                    ("F7", t("Novi folder"), Cmd::Mkdir),
+                    ("F8", t("Obriši"), Cmd::Delete),
                     ("F9", "Terminal", Cmd::Terminal),
                 ],
                 &[
-                    ("Alt+F7", "Pretraga", Cmd::Search),
-                    ("Ctrl+K", "Uporedi", Cmd::Compare),
-                    ("Alt+F5", "Spakuj", Cmd::Pack),
-                    ("Alt+F9", "Raspakuj", Cmd::Unpack),
+                    ("Alt+F7", t("Pretraga"), Cmd::Search),
+                    ("Ctrl+K", t("Uporedi"), Cmd::Compare),
+                    ("Alt+F5", t("Spakuj"), Cmd::Pack),
+                    ("Alt+F9", t("Raspakuj"), Cmd::Unpack),
                 ],
             ];
             for (gi, g) in groups.iter().enumerate() {
@@ -1623,12 +1641,12 @@ fn modal(id: &str, pal: &Palette) -> Modal {
 
 fn describe(sources: &[PathBuf]) -> String {
     if sources.len() == 1 {
-        format!("„{}”", sources[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+        tr!("„{}”", sources[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
     } else {
         let names: Vec<String> =
             sources.iter().take(6).filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-        let more = if sources.len() > 6 { format!(" i još {}", sources.len() - 6) } else { String::new() };
-        format!("{} stavki: {}{}", sources.len(), names.join(", "), more)
+        let more = if sources.len() > 6 { tr!(" i još {}", sources.len() - 6) } else { String::new() };
+        tr!("{} stavki: {}{}", sources.len(), names.join(", "), more)
     }
 }
 
@@ -1637,7 +1655,7 @@ fn list_paths(ui: &mut Ui, paths: &[PathBuf], pal: &Palette) {
         ui.label(RichText::new(format!("  • {}", p.display())).small().color(pal.weak));
     }
     if paths.len() > 8 {
-        ui.label(RichText::new(format!("  … i još {}", paths.len() - 8)).small().color(pal.weak));
+        ui.label(RichText::new(tr!("  … i još {}", paths.len() - 8)).small().color(pal.weak));
     }
 }
 
@@ -1651,7 +1669,7 @@ fn buttons(ui: &mut Ui, ok_label: &str, pal: &Palette, danger: bool) -> Option<b
         {
             r = Some(true);
         }
-        if ui.add(Button::new("Otkaži").min_size(egui::vec2(80.0, 28.0))).clicked() {
+        if ui.add(Button::new(t("Otkaži")).min_size(egui::vec2(80.0, 28.0))).clicked() {
             r = Some(false);
         }
     });
@@ -1687,7 +1705,7 @@ impl eframe::App for App {
             }
         }
 
-        let pal = palette(self.dark);
+        let pal = palette(self.dark, self.xmas);
         let mut cmds: Vec<Cmd> = Vec::new();
 
         self.handle_resize();

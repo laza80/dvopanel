@@ -1,107 +1,115 @@
 # Dvopanel
 
-Dvopanelni fajl menadžer za Linux (Kubuntu), napisan u Rustu (egui).
+**English** · [Srpski](README.sr.md)
 
-## Instalacija
+A clean two-panel file manager for Linux (Kubuntu), written in Rust (egui).
 
-Na Kubuntu 24.04 ili novijem (x86_64), jednom komandom, bez sudo:
+## Language and look
+
+In the title bar: **EN/SR** switches the language (English by default), **☀/🌙** toggles light and dark theme,
+and **❄** turns on a subtle Christmas variant of either theme. Your choice is remembered.
+
+## Installation
+
+On Kubuntu 24.04 or newer (x86_64), one command, no sudo:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/laza80/dvopanel/main/install.sh | sh
 ```
 
-Program ide u `~/.local/bin/dvopanel`, a ikonica i prečica u meni aplikacija.
-Ista komanda služi i za ručno ažuriranje.
+The program goes to `~/.local/bin/dvopanel`, with an icon and a launcher in the application menu.
+The same command also updates manually.
 
-## Ažuriranje
+## Updates
 
-Dvopanel jednom dnevno proveri da li na GitHub-u postoji nova verzija. Ako postoji, u naslovnoj traci se
-pojavi dugme **„⬆ Nova verzija …“**. Posle potvrde program preuzme novu verziju, proveri je (SHA-256),
-zameni staru i ponudi **„↻ Restartuj“**. Bez sudo; bez interneta se provera tiho preskače.
-Isključivanje: promenljiva okruženja `DVOPANEL_NO_UPDATE=1`.
+Once a day Dvopanel checks GitHub for a new version. If there is one, a **“⬆ New version …”** button appears
+in the title bar. After you confirm, it downloads the new version, verifies it (SHA-256), replaces the old one
+and offers **“↻ Restart”**. No sudo needed; without internet the check is silently skipped.
+To disable: environment variable `DVOPANEL_NO_UPDATE=1`.
 
-## Objavljivanje nove verzije (za razvoj)
+## Mouse (Total Commander style)
 
-1. Promeni `version` u `Cargo.toml` (npr. `0.3.0`), commit-uj i pošalji na `main`.
-2. GitHub Actions vidi novu verziju, sam kompajlira program, napravi tag `v0.3.0` i objavi Release (oko 5–10 minuta).
-3. Svi instalirani Dvopaneli će ponuditi ažuriranje.
-
-Commit-ovi bez promene verzije ne objavljuju ništa.
-
-Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh install.sh --build`.
-
-## Miš (kao u Total Commanderu)
-
-| Radnja | Šta radi |
+| Action | Effect |
 |---|---|
-| Levi klik | kursor na stavku |
-| Levi klik na stavku koja je već pod kursorom | preimenovanje (izabrano je ime bez ekstenzije) |
-| Dvoklik | otvori folder, fajl ili arhivu |
-| Desni klik (kratak) | označi / odznači stavku |
-| Desni klik + prevlačenje | označi više stavki odjednom |
-| Desni klik (zadržan ~½ s) | meni sa opcijama |
-| Ctrl+klik / Shift+klik | označavanje kao u drugim programima |
+| Left click | move the cursor |
+| Left click on the item already under the cursor | rename (name without extension is selected) |
+| Double click | open folder, file or archive |
+| Right click (short) | select / deselect |
+| Right click + drag | select several items |
+| Right click (held ~½ s) | context menu |
+| Ctrl+click / Shift+click | selection as in other programs |
 
-## Tastatura
+## Keyboard
 
-| Taster | Radnja |
+| Key | Action |
 |---|---|
-| Tab | prebaci na drugi panel |
-| ↑ ↓ PgUp PgDn Home End | kretanje |
-| Enter | otvori folder / fajl / uđi u arhivu |
-| Shift+Enter | otvori spoljnim programom (npr. arhivu u Ark-u) |
-| Backspace | folder iznad (i izlaz iz arhive) |
-| Insert / Space, Shift+↑↓ | označavanje |
-| Ctrl+A | označi sve / ništa |
-| **Ctrl+C / Ctrl+X / Ctrl+V** | kopiraj / iseci / nalepi |
-| F2 | preimenuj na licu mesta (ponovni F2: celo ime → ekstenzija → osnova) |
-| F5 / F6 | kopiraj / premesti u drugi panel (iz arhive: raspakuj) |
-| F7 | novi folder |
-| F8 ili Del / Shift+Del | u otpad / trajno |
-| F9 | Konsole u trenutnom folderu |
-| **kucanje slova, Ctrl+F** | filter po imenu (`*.jpg` ili deo imena), Esc ga uklanja |
-| **Alt+F7 / Ctrl+Shift+F** | pretraga po imenu i sadržaju |
-| **Ctrl+K** | poređenje sadržaja dva fajla |
-| **Shift+F2** | poređenje foldera (označi razlike) |
-| **Alt+F5 / Alt+F9** | spakuj / raspakuj |
-| **Ctrl+D** | omiljeni folderi; Ctrl+1…9 skok na n-ti |
-| Ctrl+L | upiši putanju |
-| Ctrl+H | skriveni fajlovi |
-| Ctrl+R / Ctrl+U | osveži / zameni panele |
+| Tab | switch panel |
+| ↑ ↓ PgUp PgDn Home End | move |
+| Enter | open folder / file / enter archive |
+| Shift+Enter | open with default app (e.g. an archive in Ark) |
+| Backspace | parent folder (and leave archive) |
+| Insert / Space, Shift+↑↓ | select |
+| Ctrl+A | select all / none |
+| **Ctrl+C / Ctrl+X / Ctrl+V** | copy / cut / paste |
+| F2 | rename in place (F2 again: whole name → extension → base name) |
+| F5 / F6 | copy / move to other panel (from an archive: extract) |
+| F7 | new folder |
+| F8 or Del / Shift+Del | to trash / permanently |
+| F9 | Konsole in the current folder |
+| **type letters, Ctrl+F** | filter by name (`*.jpg` or part of a name), Esc removes it |
+| **Alt+F7 / Ctrl+Shift+F** | search by name and content |
+| **Ctrl+K** | compare contents of two files |
+| **Shift+F2** | compare folders (select differences) |
+| **Alt+F5 / Alt+F9** | pack / extract |
+| **Ctrl+D** | favorite folders; Ctrl+1…9 jumps to the n-th |
+| Ctrl+L | type a path |
+| Ctrl+H | hidden files |
+| Ctrl+R / Ctrl+U | refresh / swap panels |
 
-Ako ti KDE zauzima Alt+F7 (pomeranje prozora), koristi Ctrl+Shift+F ili dugme „Pretraga“.
+If KDE uses Alt+F7 (move window), use Ctrl+Shift+F or the “Search” button.
 
-## Arhive
+## Archives
 
-- **Ulazak u arhivu** (Enter): zip, tar, tar.gz, tar.bz2, tar.xz, tar.zst, 7z, rar, i pojedinačni .gz/.xz/.bz2/.zst.
-  Kroz arhivu se kreće kao kroz folder. Označene stavke se F5 ili Ctrl+C/Ctrl+V raspakuju u drugi panel.
-  Enter na fajlu u arhivi raspakuje ga privremeno i otvara.
-- **Spakuj** (Alt+F5): zip, tar.gz, tar.xz ili tar.zst. Arhiva se pravi u folderu drugog panela.
-- **Raspakuj** (Alt+F9): označene arhive u drugi panel, po želji svaka u svoj folder.
-- Arhive su samo za čitanje, pa se u otvorenu arhivu ne može direktno dodavati.
-- Šifrovane arhive (sa lozinkom) za sada nisu podržane.
+- **Enter an archive** (Enter): zip, tar, tar.gz, tar.bz2, tar.xz, tar.zst, 7z, rar and single .gz/.xz/.bz2/.zst.
+  Browse it like a folder. Selected items are extracted to the other panel with F5 or Ctrl+C/Ctrl+V.
+  Enter on a file inside an archive extracts it temporarily and opens it.
+- **Pack** (Alt+F5): zip, tar.gz, tar.xz or tar.zst, created in the other panel's folder.
+- **Extract** (Alt+F9): selected archives to the other panel, optionally each into its own folder.
+- Archives are read-only: you cannot add files into an open archive.
+- Password-protected archives are not supported yet.
 
-## Pretraga
+## Search
 
-Ime fajla prima šablone odvojene sa `;` (npr. `*.rs; *.toml`). Ako upišeš tekst, traži se i po sadržaju
-(fajlovi do 256 MB). „Prikaži u panelu“ stavlja rezultate u panel kao listu, pa ih možeš kopirati, brisati i porediti.
+The file name accepts patterns separated by `;` (e.g. `*.rs; *.toml`). If you enter text, file contents are searched
+too (files up to 256 MB). “Show in panel” puts the results into the panel as a list, so you can copy, delete
+and compare them.
 
-## Poređenje
+## Compare
 
-- **Ctrl+K**: kursor na fajl u levom i u desnom panelu (ili tačno dva označena fajla u jednom panelu).
-  Tekst se prikazuje red po red jedan pored drugog, sa obeleženim izmenama. F8 / Shift+F8 skaču između razlika.
-  Za binarne fajlove dobijaš poruku da li su isti i gde je prva razlika. Radi i sa fajlovima iz arhive.
-- **Shift+F2**: označava fajlove koji postoje samo na jednoj strani, ili su noviji/drugačiji.
+- **Ctrl+K**: cursor on a file in the left and the right panel (or exactly two selected files in one panel).
+  Text is shown side by side, line by line, with changes highlighted. F8 / Shift+F8 jump between differences.
+  For binary files you get whether they are identical and where the first difference is. Works with files inside archives.
+- **Shift+F2**: selects files that exist on one side only, or are newer/different.
 
-## Administratorska prava
+## Administrator rights
 
-Kad nemaš dozvolu za upis (npr. u `/usr/local/bin`), program pita i pokaže tačnu komandu.
-Lozinku traži KDE prozor (pkexec), a ako pkexec ne postoji, sudo prozor u samom programu. Lozinka se ne čuva.
-Radi i za raspakivanje i pakovanje: prvo se radi u privremenom folderu, pa se kopira kao root.
+When you lack write permission (e.g. `/usr/local/bin`), the program asks and shows the exact command.
+The password is requested by KDE (pkexec), or, without pkexec, by a sudo dialog in the program. It is never stored.
+This also works for extracting and packing: the work is done in a temporary folder, then copied as root.
 
-## Clipboard i drugi programi
+## Clipboard and other programs
 
-Ctrl+C stavlja putanje fajlova u sistemski clipboard kao tekst. Ctrl+V u Dvopanelu prima i putanje
-i `file://` adrese iz drugih programa. Lepljenje u Dolphin direktno (kao fajlove) nije podržano.
+Ctrl+C puts file paths on the system clipboard as text. Ctrl+V in Dvopanel accepts paths and
+`file://` URLs from other programs. Pasting directly into Dolphin (as files) is not supported.
 
-Podešavanja (putanje, tema, omiljeni folderi) se čuvaju u `~/.config/dvopanel/state`.
+Settings (paths, theme, language, favorites) are stored in `~/.config/dvopanel/state`.
+
+## Releasing a new version (development)
+
+1. Change `version` in `Cargo.toml` (e.g. `0.4.0`), commit and push to `main`.
+2. GitHub Actions notices the new version, builds the program, creates the tag and publishes a Release (5–10 minutes).
+3. All installed copies of Dvopanel will offer the update.
+
+Commits that don't change the version publish nothing.
+
+Manual build: `cargo build --release` (Rust: https://rustup.rs), then `sh install.sh --build`.

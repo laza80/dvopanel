@@ -4,6 +4,7 @@
 //! dugme u naslovnoj traci; posle potvrde skida se novi program, proverava se
 //! njegov SHA-256 i zamenjuje se postojeći (bez sudo, jer je u ~/.local/bin).
 
+use crate::i18n::t;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
@@ -134,12 +135,9 @@ impl Updater {
 }
 
 pub(crate) fn install(version: &str, exe: &PathBuf) -> Result<(), String> {
-    let dir = exe.parent().ok_or("nepoznat folder programa")?;
+    let dir = exe.parent().ok_or(t("nepoznat folder programa"))?;
     if !crate::util::writable(dir) {
-        return Err(format!(
-            "Program je u „{}”, gde nemaš dozvolu za upis.\nAžuriraj komandom:\ncurl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | sh",
-            dir.display()
-        ));
+        return Err(tr!("Program je u „{}”, gde nemaš dozvolu za upis.\nAžuriraj komandom:\ncurl -fsSL https://raw.githubusercontent.com/{}/main/install.sh | sh", dir.display(), REPO));
     }
     let root = std::env::var("DVOPANEL_UPDATE_URL").unwrap_or_else(|_| format!("https://github.com/{REPO}/releases/download"));
     let base = format!("{root}/v{version}/{ASSET}");
@@ -148,7 +146,7 @@ pub(crate) fn install(version: &str, exe: &PathBuf) -> Result<(), String> {
         .get(format!("{base}.sha256"))
         .header("User-Agent", "dvopanel")
         .call()
-        .map_err(|e| format!("Preuzimanje nije uspelo: {e}"))?
+        .map_err(|e| tr!("Preuzimanje nije uspelo: {}", e))?
         .body_mut()
         .read_to_string()
         .map_err(|e| e.to_string())?;
@@ -159,13 +157,13 @@ pub(crate) fn install(version: &str, exe: &PathBuf) -> Result<(), String> {
         .get(&base)
         .header("User-Agent", "dvopanel")
         .call()
-        .map_err(|e| format!("Preuzimanje nije uspelo: {e}"))?;
+        .map_err(|e| tr!("Preuzimanje nije uspelo: {}", e))?;
     let mut reader = resp.body_mut().as_reader();
     let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("Preuzimanje prekinuto: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| tr!("Preuzimanje prekinuto: {}", e))?;
         if n == 0 {
             break;
         }
@@ -176,7 +174,7 @@ pub(crate) fn install(version: &str, exe: &PathBuf) -> Result<(), String> {
     let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != expected {
         let _ = fs::remove_file(&tmp);
-        return Err("Preuzeti fajl nije ispravan (SHA-256 se ne poklapa). Ažuriranje je otkazano.".into());
+        return Err(t("Preuzeti fajl nije ispravan (SHA-256 se ne poklapa). Ažuriranje je otkazano.").into());
     }
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;

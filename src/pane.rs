@@ -1,4 +1,5 @@
 use crate::archive::{self, ArcEntry};
+use crate::i18n::t;
 use crate::drives::{drive_of, Drive};
 use crate::theme::Palette;
 use crate::util::{format_time, human_size, name_matches};
@@ -227,9 +228,9 @@ impl Pane {
                     }
                     Err(e) => {
                         self.error = Some(if e.kind() == std::io::ErrorKind::PermissionDenied {
-                            "Nemate dozvolu da vidite sadržaj ovog foldera.".into()
+                            t("Nemate dozvolu da vidite sadržaj ovog foldera.").into()
                         } else {
-                            format!("Ne mogu da otvorim folder: {e}")
+                            tr!("Ne mogu da otvorim folder: {}", e)
                         });
                     }
                 }
@@ -344,7 +345,7 @@ impl Pane {
 
     pub fn navigate(&mut self, path: PathBuf, show_hidden: bool, keep: Option<String>) {
         if !path.is_dir() {
-            self.error = Some(format!("Folder ne postoji: {}", path.display()));
+            self.error = Some(tr!("Folder ne postoji: {}", path.display()));
             return;
         }
         self.loc = Loc::Fs;
@@ -377,7 +378,7 @@ impl Pane {
                 self.reset_view();
                 self.load(show_hidden, Some("..".into()));
             }
-            Err(e) => self.error = Some(format!("Ne mogu da otvorim arhivu: {e}")),
+            Err(e) => self.error = Some(tr!("Ne mogu da otvorim arhivu: {}", e)),
         }
     }
 
@@ -664,22 +665,17 @@ impl Pane {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let at_home = self.path == home && self.is_fs();
-                if drive_button(ui, "⌂  Početna", at_home, pal).on_hover_text(home.display().to_string()).clicked() {
+                if drive_button(ui, t("⌂  Početna"), at_home, pal).on_hover_text(home.display().to_string()).clicked() {
                     nav = Some(home.to_path_buf());
                 }
                 for (i, d) in drives.iter().enumerate() {
                     let on = !at_home && Some(i) == cur_drive;
-                    let tip = format!(
-                        "{}\nSlobodno {} od {}",
-                        d.mount.display(),
-                        human_size(d.free),
-                        human_size(d.total)
-                    );
+                    let tip = tr!("{}\nSlobodno {} od {}", d.mount.display(), human_size(d.free), human_size(d.total));
                     if drive_button(ui, &d.label, on, pal).on_hover_text(tip).clicked() {
                         nav = Some(d.mount.clone());
                     }
                 }
-                let r = drive_button(ui, "★", self.bm_open, pal).on_hover_text("Omiljeni folderi (Ctrl+D)");
+                let r = drive_button(ui, "★", self.bm_open, pal).on_hover_text(t("Omiljeni folderi (Ctrl+D)"));
                 if r.clicked() {
                     self.bm_open = !self.bm_open;
                 }
@@ -714,7 +710,7 @@ impl Pane {
                         ui.label(RichText::new("🔎 ").color(pal.accent));
                         ui.label(RichText::new(title.as_str()).strong());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add(Button::new(RichText::new("✕ zatvori rezultate").color(pal.weak)).frame(false)).clicked() {
+                            if ui.add(Button::new(RichText::new(t("✕ zatvori rezultate")).color(pal.weak)).frame(false)).clicked() {
                                 nav = Some(self.path.clone());
                             }
                         });
@@ -766,7 +762,7 @@ impl Pane {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(Button::new(RichText::new("✏").color(pal.weak)).frame(false))
-                        .on_hover_text("Upiši putanju (Ctrl+L)")
+                        .on_hover_text(t("Upiši putanju (Ctrl+L)"))
                         .clicked()
                     {
                         self.start_path_edit();
@@ -785,7 +781,7 @@ impl Pane {
                     let r = ui.add(
                         TextEdit::singleline(f)
                             .id(fid)
-                            .hint_text("deo imena ili *.ext")
+                            .hint_text(t("deo imena ili *.ext"))
                             .desired_width(ui.available_width() - 30.0),
                     );
                     if self.filter_focus {
@@ -804,7 +800,7 @@ impl Pane {
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                         close = true;
                     }
-                    if ui.add(Button::new(RichText::new("✕").color(pal.weak)).frame(false)).on_hover_text("Ukloni filter (Esc)").clicked() {
+                    if ui.add(Button::new(RichText::new("✕").color(pal.weak)).frame(false)).on_hover_text(t("Ukloni filter (Esc)")).clicked() {
                         close = true;
                     }
                 });
@@ -821,7 +817,7 @@ impl Pane {
             if self.loading.is_some() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Otvaram arhivu…").color(pal.weak));
+                    ui.label(RichText::new(t("Otvaram arhivu…")).color(pal.weak));
                 });
             }
 
@@ -835,9 +831,9 @@ impl Pane {
                 let painter = ui.painter();
                 let arrow = |k: SortKey| if self.sort == k { if self.asc { " ▲" } else { " ▼" } } else { "" };
                 let f = FontId::proportional(12.5);
-                painter.text(hrect.left_center() + egui::vec2(30.0, 0.0), Align2::LEFT_CENTER, format!("Ime{}", arrow(SortKey::Name)), f.clone(), pal.weak);
-                painter.text(egui::pos2(hrect.left() + name_w + size_w - 8.0, hrect.center().y), Align2::RIGHT_CENTER, format!("Veličina{}", arrow(SortKey::Size)), f.clone(), pal.weak);
-                painter.text(egui::pos2(hrect.right() - 8.0, hrect.center().y), Align2::RIGHT_CENTER, format!("Izmenjeno{}", arrow(SortKey::Date)), f, pal.weak);
+                painter.text(hrect.left_center() + egui::vec2(30.0, 0.0), Align2::LEFT_CENTER, tr!("Ime{}", arrow(SortKey::Name)), f.clone(), pal.weak);
+                painter.text(egui::pos2(hrect.left() + name_w + size_w - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Veličina{}", arrow(SortKey::Size)), f.clone(), pal.weak);
+                painter.text(egui::pos2(hrect.right() - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Izmenjeno{}", arrow(SortKey::Date)), f, pal.weak);
                 painter.hline(hrect.x_range(), hrect.bottom(), Stroke::new(1.0, pal.pane_border));
             }
             if hresp.clicked() {
@@ -1103,20 +1099,20 @@ impl Pane {
             ui.horizontal(|ui| {
                 let dirs = self.entries.iter().filter(|e| e.is_dir && !e.parent_link).count();
                 let files = self.entries.iter().filter(|e| !e.is_dir).count();
-                let mut s = format!("{dirs} foldera, {files} fajlova");
+                let mut s = tr!("{} foldera, {} fajlova", dirs, files);
                 if self.filter.as_ref().is_some_and(|f| !f.is_empty()) {
-                    s = format!("{s} (filtrirano od {})", self.all.len().saturating_sub(1));
+                    s = tr!("{} (filtrirano od {})", s, self.all.len().saturating_sub(1));
                 }
                 if !self.selected.is_empty() {
                     let sz: u64 = self.entries.iter().filter(|e| self.selected.contains(&e.path) && !e.is_dir).map(|e| e.size).sum();
-                    s = format!("{s}   ·   označeno {} ({})", self.selected.len(), human_size(sz));
+                    s = tr!("{}   ·   označeno {} ({})", s, self.selected.len(), human_size(sz));
                 }
                 ui.label(RichText::new(s).small().color(pal.weak));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.is_archive() {
-                        ui.label(RichText::new("arhiva · samo za čitanje").small().color(pal.sel_text));
+                        ui.label(RichText::new(t("arhiva · samo za čitanje")).small().color(pal.sel_text));
                     } else if let Some(d) = cur_drive.and_then(|i| drives.get(i)) {
-                        ui.label(RichText::new(format!("slobodno {} od {}", human_size(d.free), human_size(d.total))).small().color(pal.weak));
+                        ui.label(RichText::new(tr!("slobodno {} od {}", human_size(d.free), human_size(d.total))).small().color(pal.weak));
                     }
                 });
             });
@@ -1138,41 +1134,41 @@ impl Pane {
                     let on_item = matches!(item_kind, Some((false, _, _)));
                     if in_arc {
                         if on_item {
-                            item(ui, "Otvori", "Enter", Cmd::Open);
-                            item(ui, "Raspakuj na drugi panel", "F5", Cmd::Copy);
-                            item(ui, "Kopiraj", "Ctrl+C", Cmd::ClipCopy);
+                            item(ui, t("Otvori"), "Enter", Cmd::Open);
+                            item(ui, t("Raspakuj na drugi panel"), "F5", Cmd::Copy);
+                            item(ui, t("Kopiraj"), "Ctrl+C", Cmd::ClipCopy);
                         }
-                        item(ui, "Uporedi sadržaj", "Ctrl+K", Cmd::Compare);
+                        item(ui, t("Uporedi sadržaj"), "Ctrl+K", Cmd::Compare);
                         return;
                     }
                     if on_item {
-                        item(ui, "Otvori", "Enter", Cmd::Open);
-                        item(ui, "Otvori spoljnim programom", "Shift+Enter", Cmd::OpenExternal);
+                        item(ui, t("Otvori"), "Enter", Cmd::Open);
+                        item(ui, t("Otvori spoljnim programom"), "Shift+Enter", Cmd::OpenExternal);
                         ui.separator();
-                        item(ui, "Kopiraj", "Ctrl+C", Cmd::ClipCopy);
-                        item(ui, "Iseci", "Ctrl+X", Cmd::ClipCut);
+                        item(ui, t("Kopiraj"), "Ctrl+C", Cmd::ClipCopy);
+                        item(ui, t("Iseci"), "Ctrl+X", Cmd::ClipCut);
                     }
-                    item(ui, "Nalepi", "Ctrl+V", Cmd::ClipPaste);
+                    item(ui, t("Nalepi"), "Ctrl+V", Cmd::ClipPaste);
                     if on_item {
                         ui.separator();
-                        item(ui, "Kopiraj u drugi panel", "F5", Cmd::Copy);
-                        item(ui, "Premesti u drugi panel", "F6", Cmd::Move);
-                        item(ui, "Preimenuj", "F2", Cmd::Rename);
-                        item(ui, "Obriši (u otpad)", "F8", Cmd::Delete);
-                        item(ui, "Obriši trajno", "Shift+Del", Cmd::DeletePermanent);
+                        item(ui, t("Kopiraj u drugi panel"), "F5", Cmd::Copy);
+                        item(ui, t("Premesti u drugi panel"), "F6", Cmd::Move);
+                        item(ui, t("Preimenuj"), "F2", Cmd::Rename);
+                        item(ui, t("Obriši (u otpad)"), "F8", Cmd::Delete);
+                        item(ui, t("Obriši trajno"), "Shift+Del", Cmd::DeletePermanent);
                         ui.separator();
-                        item(ui, "Spakuj…", "Alt+F5", Cmd::Pack);
+                        item(ui, t("Spakuj…"), "Alt+F5", Cmd::Pack);
                         if matches!(item_kind, Some((_, _, true))) {
-                            item(ui, "Raspakuj…", "Alt+F9", Cmd::Unpack);
+                            item(ui, t("Raspakuj…"), "Alt+F9", Cmd::Unpack);
                         }
                         if !matches!(item_kind, Some((_, true, _))) {
-                            item(ui, "Uporedi sadržaj", "Ctrl+K", Cmd::Compare);
+                            item(ui, t("Uporedi sadržaj"), "Ctrl+K", Cmd::Compare);
                         }
-                        item(ui, "Kopiraj putanju", "", Cmd::CopyPath);
+                        item(ui, t("Kopiraj putanju"), "", Cmd::CopyPath);
                     }
                     ui.separator();
-                    item(ui, "Novi folder", "F7", Cmd::Mkdir);
-                    item(ui, "Terminal ovde", "F9", Cmd::Terminal);
+                    item(ui, t("Novi folder"), "F7", Cmd::Mkdir);
+                    item(ui, t("Terminal ovde"), "F9", Cmd::Terminal);
                 });
             });
             let r = area.response.rect;
@@ -1193,10 +1189,10 @@ impl Pane {
             let area = egui::Area::new(Id::unique(("bookmarks", id))).order(egui::Order::Foreground).fixed_pos(self.bm_anchor).show(&ctx, |ui| {
                 Frame::menu(ui.style()).fill(pal.pane).stroke(Stroke::new(1.0, pal.pane_border)).corner_radius(8).inner_margin(Margin::same(8)).show(ui, |ui| {
                     ui.set_min_width(300.0);
-                    ui.label(RichText::new("Omiljeni folderi").strong());
+                    ui.label(RichText::new(t("Omiljeni folderi")).strong());
                     ui.add_space(2.0);
                     if bookmarks.is_empty() {
-                        ui.label(RichText::new("Još nema nijednog.").color(pal.weak));
+                        ui.label(RichText::new(t("Još nema nijednog.")).color(pal.weak));
                     }
                     for (i, b) in bookmarks.iter().enumerate() {
                         ui.horizontal(|ui| {
@@ -1210,7 +1206,7 @@ impl Pane {
                                 nav = Some(b.clone());
                                 close = true;
                             }
-                            if ui.add(Button::new(RichText::new("✕").color(pal.weak)).frame(false)).on_hover_text("Ukloni").clicked() {
+                            if ui.add(Button::new(RichText::new("✕").color(pal.weak)).frame(false)).on_hover_text(t("Ukloni")).clicked() {
                                 out.push(PaneOut::RemoveBookmark(i));
                             }
                         });
@@ -1218,7 +1214,7 @@ impl Pane {
                     ui.separator();
                     let cur = self.path.clone();
                     let can_add = self.is_fs() && !bookmarks.contains(&cur);
-                    if ui.add_enabled(can_add, Button::new("＋  Dodaj ovaj folder").frame(false)).clicked() {
+                    if ui.add_enabled(can_add, Button::new(t("＋  Dodaj ovaj folder")).frame(false)).clicked() {
                         out.push(PaneOut::AddBookmark(cur));
                     }
                 });

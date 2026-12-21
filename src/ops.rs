@@ -67,7 +67,7 @@ impl OpError {
     fn io(what: &str, p: &Path, e: io::Error) -> Self {
         OpError {
             perm: e.kind() == io::ErrorKind::PermissionDenied,
-            msg: format!("{what} „{}”: {e}", p.display()),
+            msg: tr!("{} „{}”: {}", what, p.display(), e),
             auth_fail: false,
         }
     }
@@ -103,7 +103,7 @@ impl Progress {
     }
     fn check_cancel(&self) -> Result<(), OpError> {
         if self.cancel.load(Ordering::Relaxed) {
-            Err(OpError::msg("Operacija je otkazana."))
+            Err(OpError::msg(crate::i18n::t("Operacija je otkazana.")))
         } else {
             Ok(())
         }
@@ -113,13 +113,13 @@ impl Progress {
 impl Job {
     pub fn title(&self) -> &'static str {
         match self.kind {
-            JobKind::Copy => "Kopiranje",
-            JobKind::Move => "Premeštanje",
-            JobKind::Delete { .. } => "Brisanje",
-            JobKind::Mkdir => "Novi folder",
-            JobKind::Rename => "Preimenovanje",
-            JobKind::Extract { .. } => "Raspakivanje",
-            JobKind::Pack { .. } => "Pakovanje",
+            JobKind::Copy => crate::i18n::t("Kopiranje"),
+            JobKind::Move => crate::i18n::t("Premeštanje"),
+            JobKind::Delete { .. } => crate::i18n::t("Brisanje"),
+            JobKind::Mkdir => crate::i18n::t("Novi folder"),
+            JobKind::Rename => crate::i18n::t("Preimenovanje"),
+            JobKind::Extract { .. } => crate::i18n::t("Raspakivanje"),
+            JobKind::Pack { .. } => crate::i18n::t("Pakovanje"),
         }
     }
 
@@ -268,8 +268,8 @@ impl Job {
     /// Tekstualni prikaz root komande (da korisnik vidi šta tačno potvrđuje).
     pub fn root_preview(&self) -> String {
         let pre = match self.kind {
-            JobKind::Extract { .. } => "(raspakuje se u privremeni folder, pa)\n",
-            JobKind::Pack { .. } => "(pakuje se u privremeni folder, pa)\n",
+            JobKind::Extract { .. } => crate::i18n::t("(raspakuje se u privremeni folder, pa)\n"),
+            JobKind::Pack { .. } => crate::i18n::t("(pakuje se u privremeni folder, pa)\n"),
             _ => "",
         };
         let staged: Vec<PathBuf> = match self.kind {
@@ -340,12 +340,12 @@ fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
         JobKind::Delete { permanent } => {
             p.st.lock().unwrap().indeterminate = true;
             if !permanent {
-                p.set_current("Premeštanje u otpad…");
+                p.set_current(crate::i18n::t("Premeštanje u otpad…"));
                 trash::delete_all(&job.sources).map_err(|e| {
                     let s = format!("{e:?}");
                     OpError {
                         perm: s.contains("PermissionDenied") || s.contains("Permission denied"),
-                        msg: format!("Premeštanje u otpad nije uspelo: {e}"),
+                        msg: tr!("Premeštanje u otpad nije uspelo: {}", e),
                         auth_fail: false,
                     }
                 })
@@ -363,7 +363,7 @@ fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
             if *total == 0 {
                 p.st.lock().unwrap().indeterminate = true;
             }
-            fs::create_dir_all(&job.dest).map_err(|e| OpError::io("Ne mogu da napravim folder", &job.dest, e))?;
+            fs::create_dir_all(&job.dest).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim folder"), &job.dest, e))?;
             let cx = archive::ExtractCtx {
                 items,
                 base,
@@ -402,16 +402,13 @@ fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
             })
         }
         JobKind::Mkdir => fs::create_dir(&job.dest)
-            .map_err(|e| OpError::io("Ne mogu da napravim folder", &job.dest, e)),
+            .map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim folder"), &job.dest, e)),
         JobKind::Rename => {
             if fs::symlink_metadata(&job.dest).is_ok() {
-                return Err(OpError::msg(format!(
-                    "„{}” već postoji.",
-                    job.dest.display()
-                )));
+                return Err(OpError::msg(tr!("„{}” već postoji.", job.dest.display())));
             }
             fs::rename(&job.sources[0], &job.dest)
-                .map_err(|e| OpError::io("Ne mogu da preimenujem", &job.sources[0], e))
+                .map_err(|e| OpError::io(crate::i18n::t("Ne mogu da preimenujem"), &job.sources[0], e))
         }
     }
 }
@@ -419,7 +416,7 @@ fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
 fn target(s: &Path, dest: &Path) -> Result<PathBuf, OpError> {
     let name = s
         .file_name()
-        .ok_or_else(|| OpError::msg(format!("Neispravna putanja: {}", s.display())))?;
+        .ok_or_else(|| OpError::msg(tr!("Neispravna putanja: {}", s.display())))?;
     Ok(dest.join(name))
 }
 
@@ -447,17 +444,17 @@ fn count_all(sources: &[PathBuf], p: &Progress) {
 }
 
 fn remove_any(p: &Path) -> Result<(), OpError> {
-    let md = fs::symlink_metadata(p).map_err(|e| OpError::io("Ne mogu da pročitam", p, e))?;
+    let md = fs::symlink_metadata(p).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da pročitam"), p, e))?;
     if md.is_dir() {
-        fs::remove_dir_all(p).map_err(|e| OpError::io("Ne mogu da obrišem", p, e))
+        fs::remove_dir_all(p).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da obrišem"), p, e))
     } else {
-        fs::remove_file(p).map_err(|e| OpError::io("Ne mogu da obrišem", p, e))
+        fs::remove_file(p).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da obrišem"), p, e))
     }
 }
 
 fn copy_rec(src: &Path, dst: &Path, policy: Policy, p: &Progress) -> Result<(), OpError> {
     p.check_cancel()?;
-    let md = fs::symlink_metadata(src).map_err(|e| OpError::io("Ne mogu da pročitam", src, e))?;
+    let md = fs::symlink_metadata(src).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da pročitam"), src, e))?;
     let ft = md.file_type();
     let dst_md = fs::symlink_metadata(dst).ok();
 
@@ -469,15 +466,15 @@ fn copy_rec(src: &Path, dst: &Path, policy: Policy, p: &Progress) -> Result<(), 
                     return Ok(());
                 }
                 remove_any(dst)?;
-                fs::create_dir(dst).map_err(|e| OpError::io("Ne mogu da napravim folder", dst, e))?;
+                fs::create_dir(dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim folder"), dst, e))?;
             }
             None => {
-                fs::create_dir(dst).map_err(|e| OpError::io("Ne mogu da napravim folder", dst, e))?
+                fs::create_dir(dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim folder"), dst, e))?
             }
         }
-        let rd = fs::read_dir(src).map_err(|e| OpError::io("Ne mogu da otvorim folder", src, e))?;
+        let rd = fs::read_dir(src).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da otvorim folder"), src, e))?;
         for e in rd {
-            let e = e.map_err(|e| OpError::io("Ne mogu da otvorim folder", src, e))?;
+            let e = e.map_err(|e| OpError::io(crate::i18n::t("Ne mogu da otvorim folder"), src, e))?;
             copy_rec(&e.path(), &dst.join(e.file_name()), policy, p)?;
         }
         let _ = fs::set_permissions(dst, md.permissions());
@@ -495,16 +492,13 @@ fn copy_rec(src: &Path, dst: &Path, policy: Policy, p: &Progress) -> Result<(), 
             return Ok(());
         }
         if m.is_dir() {
-            return Err(OpError::msg(format!(
-                "Ne mogu da prepišem folder „{}” fajlom.",
-                dst.display()
-            )));
+            return Err(OpError::msg(tr!("Ne mogu da prepišem folder „{}” fajlom.", dst.display())));
         }
-        fs::remove_file(dst).map_err(|e| OpError::io("Ne mogu da prepišem", dst, e))?;
+        fs::remove_file(dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da prepišem"), dst, e))?;
     }
     if ft.is_symlink() {
-        let l = fs::read_link(src).map_err(|e| OpError::io("Ne mogu da pročitam link", src, e))?;
-        std::os::unix::fs::symlink(l, dst).map_err(|e| OpError::io("Ne mogu da napravim link", dst, e))?;
+        let l = fs::read_link(src).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da pročitam link"), src, e))?;
+        std::os::unix::fs::symlink(l, dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim link"), dst, e))?;
     } else if ft.is_file() {
         copy_file(src, dst, &md, p)?;
     }
@@ -514,20 +508,20 @@ fn copy_rec(src: &Path, dst: &Path, policy: Policy, p: &Progress) -> Result<(), 
 }
 
 fn copy_file(src: &Path, dst: &Path, md: &fs::Metadata, p: &Progress) -> Result<(), OpError> {
-    let mut r = fs::File::open(src).map_err(|e| OpError::io("Ne mogu da otvorim", src, e))?;
-    let mut w = fs::File::create(dst).map_err(|e| OpError::io("Ne mogu da napravim", dst, e))?;
+    let mut r = fs::File::open(src).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da otvorim"), src, e))?;
+    let mut w = fs::File::create(dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim"), dst, e))?;
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if p.cancel.load(Ordering::Relaxed) {
             drop(w);
             let _ = fs::remove_file(dst);
-            return Err(OpError::msg("Operacija je otkazana."));
+            return Err(OpError::msg(crate::i18n::t("Operacija je otkazana.")));
         }
-        let n = r.read(&mut buf).map_err(|e| OpError::io("Greška pri čitanju", src, e))?;
+        let n = r.read(&mut buf).map_err(|e| OpError::io(crate::i18n::t("Greška pri čitanju"), src, e))?;
         if n == 0 {
             break;
         }
-        w.write_all(&buf[..n]).map_err(|e| OpError::io("Greška pri upisu", dst, e))?;
+        w.write_all(&buf[..n]).map_err(|e| OpError::io(crate::i18n::t("Greška pri upisu"), dst, e))?;
         p.add_bytes(n as u64);
     }
     let _ = w.set_permissions(md.permissions());
@@ -546,7 +540,7 @@ fn move_one(s: &Path, t: &Path, policy: Policy, p: &Progress) -> Result<(), OpEr
             p.file_done();
             return Ok(());
         }
-        let sm = fs::symlink_metadata(s).map_err(|e| OpError::io("Ne mogu da pročitam", s, e))?;
+        let sm = fs::symlink_metadata(s).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da pročitam"), s, e))?;
         if sm.is_dir() && tm.is_dir() {
             // spajanje foldera
             count_all(&[s.to_path_buf()], p);
@@ -570,7 +564,7 @@ fn move_one(s: &Path, t: &Path, policy: Policy, p: &Progress) -> Result<(), OpEr
             p.file_done();
             Ok(())
         }
-        Err(e) => Err(OpError::io("Ne mogu da premestim", s, e)),
+        Err(e) => Err(OpError::io(crate::i18n::t("Ne mogu da premestim"), s, e)),
     }
 }
 
@@ -581,15 +575,15 @@ fn run_root(job: &Job, mode: RootMode, p: &Progress) -> Result<(), OpError> {
         let mut st = p.st.lock().unwrap();
         st.indeterminate = true;
         st.current = match mode {
-            RootMode::Pkexec => "Čeka se potvrda lozinke…".into(),
-            RootMode::Sudo(_) => "Izvršava se kao administrator…".into(),
+            RootMode::Pkexec => crate::i18n::t("Čeka se potvrda lozinke…").into(),
+            RootMode::Sudo(_) => crate::i18n::t("Izvršava se kao administrator…").into(),
         };
     }
     // Raspakivanje/pakovanje: prvo kao običan korisnik u privremeni folder.
     let mut staging: Option<PathBuf> = None;
     let argv = match &job.kind {
         JobKind::Extract { .. } | JobKind::Pack { .. } => {
-            let tmp = crate::util::temp_dir().map_err(|e| OpError::msg(format!("Privremeni folder: {e}")))?;
+            let tmp = crate::util::temp_dir().map_err(|e| OpError::msg(tr!("Privremeni folder: {}", e)))?;
             let mut j = job.clone();
             j.dest = match job.kind {
                 JobKind::Pack { .. } => tmp.join(job.dest.file_name().unwrap_or_default()),
@@ -600,7 +594,7 @@ fn run_root(job: &Job, mode: RootMode, p: &Progress) -> Result<(), OpError> {
             {
                 let mut st = p.st.lock().unwrap();
                 st.indeterminate = true;
-                st.current = "Čeka se potvrda lozinke…".into();
+                st.current = crate::i18n::t("Čeka se potvrda lozinke…").into();
             }
             if let Err(e) = r {
                 let _ = fs::remove_dir_all(&tmp);
@@ -646,16 +640,16 @@ fn run_root_cmd(argv: Vec<OsString>, mode: RootMode, p: &Progress) -> Result<(),
         .stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
-        .map_err(|e| OpError::msg(format!("Ne mogu da pokrenem {:?}: {e}", cmd.get_program())))?;
+        .map_err(|e| OpError::msg(tr!("Ne mogu da pokrenem {}: {}", cmd.get_program().to_string_lossy(), e)))?;
     if let Some(mut si) = child.stdin.take() {
         if let RootMode::Sudo(pw) = &mode {
             let _ = writeln!(si, "{pw}");
         }
     }
-    p.set_current("Izvršava se kao administrator…");
+    p.set_current(crate::i18n::t("Izvršava se kao administrator…"));
     let out = child
         .wait_with_output()
-        .map_err(|e| OpError::msg(format!("Greška: {e}")))?;
+        .map_err(|e| OpError::msg(tr!("Greška: {}", e)))?;
     if out.status.success() {
         return Ok(());
     }
@@ -663,7 +657,7 @@ fn run_root_cmd(argv: Vec<OsString>, mode: RootMode, p: &Progress) -> Result<(),
     let code = out.status.code();
     match mode {
         RootMode::Pkexec if matches!(code, Some(126) | Some(127)) => Err(OpError {
-            msg: "Autorizacija je otkazana ili nije uspela.".into(),
+            msg: crate::i18n::t("Autorizacija je otkazana ili nije uspela.").into(),
             perm: false,
             auth_fail: true,
         }),
@@ -674,16 +668,16 @@ fn run_root_cmd(argv: Vec<OsString>, mode: RootMode, p: &Progress) -> Result<(),
                 || err.contains("lozink") =>
         {
             Err(OpError {
-                msg: "Pogrešna lozinka.".into(),
+                msg: crate::i18n::t("Pogrešna lozinka.").into(),
                 perm: false,
                 auth_fail: true,
             })
         }
         RootMode::Sudo(_) if err.contains("not in the sudoers") => Err(OpError::msg(
-            "Ovaj korisnik nema sudo prava.",
+            crate::i18n::t("Ovaj korisnik nema sudo prava."),
         )),
         _ => Err(OpError::msg(if err.is_empty() {
-            format!("Komanda nije uspela (kod {}).", code.unwrap_or(-1))
+            tr!("Komanda nije uspela (kod {}).", code.unwrap_or(-1))
         } else {
             err
         })),

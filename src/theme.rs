@@ -24,7 +24,10 @@ pub struct Palette {
     pub title: Color32,
 }
 
-pub fn palette(dark: bool) -> Palette {
+pub fn palette(dark: bool, xmas: bool) -> Palette {
+    if xmas {
+        return xmas_palette(dark);
+    }
     if dark {
         Palette {
             bg: Color32::from_rgb(0x17, 0x1a, 0x20),
@@ -72,8 +75,8 @@ pub fn palette(dark: bool) -> Palette {
     }
 }
 
-pub fn apply(ctx: &egui::Context, dark: bool) {
-    let p = palette(dark);
+pub fn apply(ctx: &egui::Context, dark: bool, xmas: bool) {
+    let p = palette(dark, xmas);
     let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.panel_fill = p.bg;
     v.window_fill = p.pane;
@@ -115,6 +118,83 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         s.text_styles.insert(TextStyle::Heading, FontId::proportional(18.0));
         s.text_styles.insert(TextStyle::Monospace, FontId::monospace(13.0));
     });
+}
+
+/// Božićna varijanta: iste površine, topla crvena umesto plave, zeleni folderi, zlatna selekcija.
+fn xmas_palette(dark: bool) -> Palette {
+    let mut p = palette(dark, false);
+    if dark {
+        p.bg = Color32::from_rgb(0x16, 0x19, 0x1d);
+        p.pane = Color32::from_rgb(0x1e, 0x22, 0x27);
+        p.title = Color32::from_rgb(0x12, 0x15, 0x18);
+        p.accent = Color32::from_rgb(0xd2, 0x4b, 0x4b);
+        p.cursor = Color32::from_rgb(0x5e, 0x26, 0x2b);
+        p.cursor_inactive = Color32::from_rgb(0x36, 0x2f, 0x33);
+        p.dir = Color32::from_rgb(0x8f, 0xcf, 0x9c);
+        p.exec = Color32::from_rgb(0xb5, 0xd8, 0x8c);
+        p.sel_text = Color32::from_rgb(0xff, 0xcf, 0x6e);
+        p.sel_bg = Color32::from_rgb(0x3a, 0x32, 0x1f);
+        p.danger = Color32::from_rgb(0xff, 0x7a, 0x50);
+    } else {
+        p.bg = Color32::from_rgb(0xec, 0xee, 0xea);
+        p.pane = Color32::from_rgb(0xfc, 0xfc, 0xfa);
+        p.title = Color32::from_rgb(0xdf, 0xe3, 0xdc);
+        p.accent = Color32::from_rgb(0xb3, 0x2d, 0x35);
+        p.cursor = Color32::from_rgb(0xf5, 0xd5, 0xd6);
+        p.cursor_inactive = Color32::from_rgb(0xe6, 0xe6, 0xe2);
+        p.dir = Color32::from_rgb(0x1d, 0x6e, 0x3a);
+        p.exec = Color32::from_rgb(0x4a, 0x7a, 0x12);
+        p.sel_text = Color32::from_rgb(0xa8, 0x62, 0x00);
+        p.sel_bg = Color32::from_rgb(0xfb, 0xee, 0xd2);
+        p.danger = Color32::from_rgb(0xd9, 0x5a, 0x20);
+    }
+    p
+}
+
+/// Diskretni ukras naslovne trake: venac sa lampicama i sitan sneg.
+pub fn paint_xmas(p: &egui::Painter, rect: egui::Rect, time: f64, dark: bool) {
+    use egui::{pos2, Stroke};
+    // sneg: tačkice koje polako padaju, pozicije su determinističke
+    let flakes = 28;
+    for i in 0..flakes {
+        let fi = i as f64;
+        let seed = (fi * 12.9898).sin() * 43758.5453;
+        let fx = seed - seed.floor();
+        let speed = 3.0 + 4.0 * ((fi * 7.1).sin().abs());
+        let y = ((time * speed + fi * 13.0) % (rect.height() as f64 + 6.0)) as f32 - 3.0;
+        let drift = ((time * 0.6 + fi).sin() * 4.0) as f32;
+        let x = rect.left() + (fx as f32) * rect.width() + drift;
+        let r = 0.8 + ((fi * 3.3).sin().abs() as f32) * 0.9;
+        let a = if dark { 70 } else { 120 };
+        let c = if dark { Color32::from_white_alpha(a) } else { Color32::from_rgba_unmultiplied(0x9a, 0xa8, 0xb8, a) };
+        p.circle_filled(pos2(x, rect.top() + y), r, c);
+    }
+    // venac: blaga linija uz donju ivicu sa lampicama
+    let y0 = rect.bottom() - 4.0;
+    let n = ((rect.width() / 46.0) as usize).max(4);
+    let step = rect.width() / n as f32;
+    let wire = if dark { Color32::from_rgb(0x2e, 0x4a, 0x36) } else { Color32::from_rgb(0x9b, 0xb8, 0x9f) };
+    let mut prev = pos2(rect.left(), y0 - 3.0);
+    for k in 0..=n * 4 {
+        let x = rect.left() + k as f32 * step / 4.0;
+        let ph = (k % 4) as f32 / 4.0 * std::f32::consts::TAU;
+        let pt = pos2(x, y0 - 3.0 + 2.5 * ph.sin().abs());
+        p.line_segment([prev, pt], Stroke::new(1.0, wire));
+        prev = pt;
+    }
+    let colors = [
+        Color32::from_rgb(0xe0, 0x4b, 0x4b),
+        Color32::from_rgb(0xf2, 0xc1, 0x4e),
+        Color32::from_rgb(0x5c, 0xb8, 0x6c),
+        Color32::from_rgb(0x6c, 0x9c, 0xe8),
+    ];
+    for k in 0..n {
+        let x = rect.left() + (k as f32 + 0.5) * step;
+        let tw = (0.55 + 0.45 * ((time * 1.3 + k as f64 * 1.7).sin())) as f32;
+        let c = colors[k % colors.len()];
+        p.circle_filled(pos2(x, y0 - 0.5), 5.0, c.gamma_multiply(0.18 * tw));
+        p.circle_filled(pos2(x, y0 - 0.5), 2.2, c.gamma_multiply(0.55 + 0.45 * tw));
+    }
 }
 
 /// Ako postoji KDE-ov podrazumevani font (Noto Sans), koristi njega.
