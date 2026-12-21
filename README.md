@@ -68,6 +68,22 @@ To disable: environment variable `DVOPANEL_NO_UPDATE=1`.
 
 If KDE uses Alt+F7 (move window), use Ctrl+Shift+F or the “Search” button.
 
+## Filter
+
+Start typing letters in a panel (or press Ctrl+F) and a filter field appears above the list.
+Only items whose name matches stay visible:
+
+- without `*` and `?` — the name contains the text (`photo` finds `holiday-photo-1.jpg`)
+- `*` = anything, `?` = one character (`*.jpg`, `rep??.pdf`)
+- several patterns separated by `;` (`*.jpg; *.png`)
+
+Case does not matter. Arrow keys return to the list with the filter still on; **Esc** removes it.
+The **?** next to the field shows this help.
+
+## Columns
+
+Name, **Ext** (extension), Size, Modified — click a column header to sort, click again to reverse.
+
 ## Archives
 
 - **Enter an archive** (Enter): zip, tar, tar.gz, tar.bz2, tar.xz, tar.zst, 7z, rar and single .gz/.xz/.bz2/.zst.

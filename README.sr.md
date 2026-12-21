@@ -78,6 +78,22 @@ Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh 
 
 Ako ti KDE zauzima Alt+F7 (pomeranje prozora), koristi Ctrl+Shift+F ili dugme „Pretraga“.
 
+## Filter
+
+Počni da kucaš slova u panelu (ili Ctrl+F) i iznad liste se pojavi polje za filter.
+Ostaju vidljive samo stavke čije ime odgovara:
+
+- bez `*` i `?` — ime sadrži taj tekst (`foto` nalazi `leto-foto-1.jpg`)
+- `*` = bilo šta, `?` = jedan znak (`*.jpg`, `izv??.pdf`)
+- više šablona odvojenih sa `;` (`*.jpg; *.png`)
+
+Velika i mala slova se ne razlikuju. Strelice vraćaju na listu, a filter ostaje; **Esc** ga uklanja.
+Znak **?** pored polja prikazuje ovu pomoć.
+
+## Kolone
+
+Ime, **Ekst** (ekstenzija), Veličina, Izmenjeno — klik na zaglavlje sortira, ponovni klik obrće redosled.
+
 ## Arhive
 
 - **Ulazak u arhivu** (Enter): zip, tar, tar.gz, tar.bz2, tar.xz, tar.zst, 7z, rar, i pojedinačni .gz/.xz/.bz2/.zst.

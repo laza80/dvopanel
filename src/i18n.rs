@@ -250,6 +250,10 @@ const EN: &[(&str, &str)] = &[
     ("🔒 administratorski režim", "🔒 administrator mode"),
     ("🔒 sudo lozinka", "🔒 sudo password"),
     // dodato ručno
+    ("Ekst{}", "Ext{}"),
+    ("Filter prikazuje samo stavke čije ime odgovara:\n• bez * i ? — ime sadrži taj tekst (npr. 'foto')\n• * = bilo šta, ? = jedan znak (npr. '*.jpg', 'izv??.pdf')\n• više šablona odvojenih sa ; (npr. '*.jpg; *.png')\nVelika i mala slova se ne razlikuju. Folderi se takođe filtriraju.\nPokreće se kucanjem slova u panelu ili Ctrl+F; Esc ga uklanja.",
+     "The filter shows only items whose name matches:\n• without * and ? — the name contains that text (e.g. 'photo')\n• * = anything, ? = one character (e.g. '*.jpg', 'rep??.pdf')\n• several patterns separated by ; (e.g. '*.jpg; *.png')\nCase does not matter. Folders are filtered too.\nStart it by typing letters in a panel or Ctrl+F; Esc removes it."),
+    ("deo imena, *.jpg ili *.jpg; *.png", "part of name, *.jpg or *.jpg; *.png"),
     ("stavka", "item"),
     ("stavki", "items"),
     ("Jezik: srpski / engleski", "Language: English / Serbian"),

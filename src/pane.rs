@@ -2,7 +2,7 @@ use crate::archive::{self, ArcEntry};
 use crate::i18n::t;
 use crate::drives::{drive_of, Drive};
 use crate::theme::Palette;
-use crate::util::{format_time, human_size, name_matches};
+use crate::util::{format_time, human_size, name_matches_any};
 use eframe::egui::{
     self, text_selection::CCursorRange, Align, Align2, Button, FontId, Frame, Id, Key, Layout, Margin,
     Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
@@ -73,6 +73,7 @@ pub struct Entry {
 #[derive(Clone, Copy, PartialEq)]
 pub enum SortKey {
     Name,
+    Ext,
     Size,
     Date,
 }
@@ -298,7 +299,7 @@ impl Pane {
         self.entries = self
             .all
             .iter()
-            .filter(|e| e.parent_link || f.is_empty() || name_matches(&e.name, &f))
+            .filter(|e| e.parent_link || f.is_empty() || name_matches_any(&e.name, &f))
             .cloned()
             .collect();
         let entries = &self.entries;
@@ -323,6 +324,7 @@ impl Pane {
             let by_name = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
             let o = match key {
                 SortKey::Name => by_name(),
+                SortKey::Ext => split_ext(a).1.to_lowercase().cmp(&split_ext(b).1.to_lowercase()).then_with(by_name),
                 SortKey::Size if !a.is_dir => a.size.cmp(&b.size).then_with(by_name),
                 SortKey::Size => by_name(),
                 SortKey::Date => a.modified.cmp(&b.modified).then_with(by_name),
@@ -781,8 +783,8 @@ impl Pane {
                     let r = ui.add(
                         TextEdit::singleline(f)
                             .id(fid)
-                            .hint_text(t("deo imena ili *.ext"))
-                            .desired_width(ui.available_width() - 30.0),
+                            .hint_text(t("deo imena, *.jpg ili *.jpg; *.png"))
+                            .desired_width(ui.available_width() - 52.0),
                     );
                     if self.filter_focus {
                         r.request_focus();
@@ -800,6 +802,7 @@ impl Pane {
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
                         close = true;
                     }
+                    ui.add(Button::new(RichText::new("?").color(pal.weak)).frame(false)).on_hover_text(t(FILTER_HELP));
                     if ui.add(Button::new(RichText::new("✕").color(pal.weak)).frame(false)).on_hover_text(t("Ukloni filter (Esc)")).clicked() {
                         close = true;
                     }
@@ -825,21 +828,31 @@ impl Pane {
             let w = ui.available_width();
             let date_w = 140.0;
             let size_w = 90.0;
-            let name_w = (w - date_w - size_w).max(80.0);
+            let ext_w = 64.0;
+            let name_w = (w - date_w - size_w - ext_w).max(80.0);
             let (hrect, hresp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
             {
                 let painter = ui.painter();
                 let arrow = |k: SortKey| if self.sort == k { if self.asc { " ▲" } else { " ▼" } } else { "" };
                 let f = FontId::proportional(12.5);
                 painter.text(hrect.left_center() + egui::vec2(30.0, 0.0), Align2::LEFT_CENTER, tr!("Ime{}", arrow(SortKey::Name)), f.clone(), pal.weak);
-                painter.text(egui::pos2(hrect.left() + name_w + size_w - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Veličina{}", arrow(SortKey::Size)), f.clone(), pal.weak);
+                painter.text(egui::pos2(hrect.left() + name_w, hrect.center().y), Align2::LEFT_CENTER, tr!("Ekst{}", arrow(SortKey::Ext)), f.clone(), pal.weak);
+                painter.text(egui::pos2(hrect.left() + name_w + ext_w + size_w - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Veličina{}", arrow(SortKey::Size)), f.clone(), pal.weak);
                 painter.text(egui::pos2(hrect.right() - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Izmenjeno{}", arrow(SortKey::Date)), f, pal.weak);
                 painter.hline(hrect.x_range(), hrect.bottom(), Stroke::new(1.0, pal.pane_border));
             }
             if hresp.clicked() {
                 if let Some(pos) = hresp.interact_pointer_pos() {
                     let x = pos.x - hrect.left();
-                    let k = if x < name_w { SortKey::Name } else if x < name_w + size_w { SortKey::Size } else { SortKey::Date };
+                    let k = if x < name_w {
+                        SortKey::Name
+                    } else if x < name_w + ext_w {
+                        SortKey::Ext
+                    } else if x < name_w + ext_w + size_w {
+                        SortKey::Size
+                    } else {
+                        SortKey::Date
+                    };
                     if self.sort == k {
                         self.asc = !self.asc;
                     } else {
@@ -963,11 +976,25 @@ impl Pane {
                                     rename_done = Some(if esc { None } else { Some((r.path.clone(), r.text.clone())) });
                                 }
                             } else {
-                                let name = if e.is_link && !e.parent_link { format!("{}  →", e.name) } else { e.name.clone() };
+                                let (base, ext) = split_ext(e);
+                                let name = if e.is_link && !e.parent_link { format!("{base}  →") } else { base.to_string() };
                                 np.text(rect.left_center() + egui::vec2(30.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), col);
+                                if !ext.is_empty() {
+                                    let er = Rect::from_min_max(
+                                        egui::pos2(rect.left() + name_w, rect.top()),
+                                        egui::pos2(rect.left() + name_w + ext_w - 6.0, rect.bottom()),
+                                    );
+                                    painter.with_clip_rect(er.intersect(painter.clip_rect())).text(
+                                        egui::pos2(er.left(), rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        ext,
+                                        FontId::proportional(13.0),
+                                        if is_sel { pal.sel_text } else { col.gamma_multiply(0.8) },
+                                    );
+                                }
                                 if !e.is_dir {
                                     painter.text(
-                                        egui::pos2(rect.left() + name_w + size_w - 8.0, rect.center().y),
+                                        egui::pos2(rect.left() + name_w + ext_w + size_w - 8.0, rect.center().y),
                                         Align2::RIGHT_CENTER,
                                         human_size(e.size),
                                         FontId::proportional(13.0),
@@ -1240,6 +1267,20 @@ impl Pane {
             self.set_inner(inner, None, show_hidden);
         }
         out
+    }
+}
+
+pub const FILTER_HELP: &str = "Filter prikazuje samo stavke čije ime odgovara:\n• bez * i ? — ime sadrži taj tekst (npr. 'foto')\n• * = bilo šta, ? = jedan znak (npr. '*.jpg', 'izv??.pdf')\n• više šablona odvojenih sa ; (npr. '*.jpg; *.png')\nVelika i mala slova se ne razlikuju. Folderi se takođe filtriraju.\nPokreće se kucanjem slova u panelu ili Ctrl+F; Esc ga uklanja.";
+
+/// Ime i ekstenzija za prikaz (folderi i skriveni fajlovi bez tačke nemaju ekstenziju).
+pub fn split_ext(e: &Entry) -> (&str, &str) {
+    if e.is_dir || e.parent_link {
+        return (&e.name, "");
+    }
+    let start = e.name.rfind('/').map(|i| i + 1).unwrap_or(0);
+    match e.name[start..].rfind('.') {
+        Some(i) if i > 0 && start + i + 1 < e.name.len() => (&e.name[..start + i], &e.name[start + i + 1..]),
+        _ => (&e.name, ""),
     }
 }
 
