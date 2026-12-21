@@ -16,7 +16,10 @@ jobs:
     # Ubuntu 24.04 = isti glibc kao Kubuntu 24.04, pa program radi na 24.04 i novijim
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # Repo koristi SHA-256 git objekte, koje actions/checkout još ne podržava,
+      # pa se kod preuzima običnim git clone-om (repo je javan, autorizacija nije potrebna).
+      - name: Preuzimanje koda
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
 
       - name: Da li je ovo nova verzija?
         id: ver
