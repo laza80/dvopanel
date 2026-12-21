@@ -14,7 +14,10 @@ use std::time::Duration;
 
 pub const REPO: &str = "laza80/dvopanel";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const ASSET: &str = "dvopanel-x86_64-linux";
+#[cfg(windows)]
+pub const ASSET: &str = "dvopanel-x86_64-windows.exe";
+#[cfg(not(windows))]
+pub const ASSET: &str = "dvopanel-x86_64-linux";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -176,8 +179,18 @@ pub(crate) fn install(version: &str, exe: &PathBuf) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         return Err(t("Preuzeti fajl nije ispravan (SHA-256 se ne poklapa). Ažuriranje je otkazano.").into());
     }
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    // Windows ne dozvoljava prepisivanje pokrenutog programa, ali dozvoljava preimenovanje
+    #[cfg(windows)]
+    {
+        let old = exe.with_extension("old.exe");
+        let _ = fs::remove_file(&old);
+        fs::rename(exe, &old).map_err(|e| e.to_string())?;
+    }
     // zamena pokrenutog programa je bezbedna na Linuxu (stari ostaje u memoriji)
     fs::rename(&tmp, exe).map_err(|e| {
         let _ = fs::remove_file(&tmp);

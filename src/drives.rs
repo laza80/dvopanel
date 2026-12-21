@@ -1,6 +1,4 @@
 use crate::util::disk_space;
-use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
@@ -12,18 +10,23 @@ pub struct Drive {
     pub removable: bool,
 }
 
+#[cfg(unix)]
 const FS_TYPES: &[&str] = &[
     "ext2", "ext3", "ext4", "btrfs", "xfs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "f2fs",
     "iso9660", "udf", "zfs", "nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "hfsplus", "jfs",
     "bcachefs",
 ];
 
+#[cfg(unix)]
 const SKIP_PREFIX: &[&str] = &[
     "/boot", "/snap", "/var", "/proc", "/sys", "/dev", "/tmp", "/usr", "/efi", "/run",
 ];
 
+#[cfg(unix)]
 /// /proc/mounts kodira razmake i sl. kao \040
 fn unescape(s: &str) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -43,6 +46,7 @@ fn unescape(s: &str) -> PathBuf {
     PathBuf::from(OsString::from_vec(out))
 }
 
+#[cfg(unix)]
 pub fn list() -> Vec<Drive> {
     let txt = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     let mut v: Vec<Drive> = Vec::new();
@@ -91,6 +95,29 @@ pub fn list() -> Vec<Drive> {
         let kb = (b.mount != Path::new("/"), b.removable, b.mount.clone());
         ka.cmp(&kb)
     });
+    v
+}
+
+/// Windows: slova diskova (C:, D:, …).
+#[cfg(windows)]
+pub fn list() -> Vec<Drive> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    let mask = unsafe { GetLogicalDrives() };
+    let mut v = Vec::new();
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i as u8) as char;
+        let root = PathBuf::from(format!("{letter}:\\"));
+        let w = crate::platform::wide(root.as_os_str());
+        let ty = unsafe { GetDriveTypeW(w.as_ptr()) };
+        if ty < 2 {
+            continue; // nepoznat ili nepostojeći
+        }
+        let (free, total) = if ty == 5 { (0, 0) } else { disk_space(&root).unwrap_or((0, 0)) };
+        v.push(Drive { label: format!("{letter}:"), mount: root, free, total, removable: ty == 2 || ty == 5 });
+    }
     v
 }
 

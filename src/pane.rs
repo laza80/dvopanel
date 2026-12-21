@@ -9,7 +9,6 @@ use eframe::egui::{
 };
 use std::collections::HashSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -49,8 +48,11 @@ pub enum PaneOut {
     RemoveBookmark(usize),
     /// Otvori trenutnu lokaciju i u drugom panelu.
     SendToOther,
+    Back,
+    Forward,
 }
 
+#[derive(Clone)]
 pub enum Loc {
     Fs,
     Archive { file: PathBuf, inner: String, list: Arc<Vec<ArcEntry>> },
@@ -84,6 +86,13 @@ pub enum Activation {
     None,
     OpenFile(PathBuf),
     ArchiveFile { archive: PathBuf, inner: String, size: u64 },
+}
+
+#[derive(Clone)]
+struct HistEntry {
+    path: PathBuf,
+    loc: Loc,
+    cursor: Option<String>,
 }
 
 struct Inline {
@@ -124,6 +133,12 @@ pub struct Pane {
     pub zoom: f32,
     /// Gde je lista bila u poslednjem frejmu (za Ctrl + točkić).
     pub list_rect: Rect,
+    /// Okvir panela u poslednjem frejmu (za crtanje providne pozadine).
+    pub frame_rect: Rect,
+    /// Istorija lokacija (nazad / napred).
+    back: Vec<HistEntry>,
+    forward: Vec<HistEntry>,
+    restoring: bool,
     scroll_offset: f32,
     view_h: f32,
     reveal: bool,
@@ -159,6 +174,10 @@ impl Pane {
             copied_at: None,
             zoom: 1.0,
             list_rect: Rect::NOTHING,
+            frame_rect: Rect::NOTHING,
+            back: Vec::new(),
+            forward: Vec::new(),
+            restoring: false,
             scroll_offset: 0.0,
             view_h: 400.0,
             reveal: true,
@@ -212,9 +231,11 @@ impl Pane {
         let is_link = lmd.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false);
         let md = fs::metadata(&path).ok().or(lmd);
         let (is_dir, size, modified, exec) = md
-            .map(|m| (m.is_dir(), m.len(), m.modified().ok(), !m.is_dir() && m.permissions().mode() & 0o111 != 0))
+            .as_ref()
+            .map(|m| (m.is_dir(), m.len(), m.modified().ok(), crate::platform::is_exec(m, &path)))
             .unwrap_or((false, 0, None, false));
-        let hidden = path.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(false);
+        let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let hidden = crate::platform::is_hidden(&fname, md.as_ref());
         Entry { name, path, is_dir, is_link, size, modified, hidden, exec, parent_link: false, arc: None }
     }
 
@@ -231,10 +252,11 @@ impl Pane {
                     Ok(rd) => {
                         for de in rd.flatten() {
                             let name = de.file_name().to_string_lossy().into_owned();
-                            if name.starts_with('.') && !show_hidden {
+                            let e = Self::fs_entry(de.path(), name);
+                            if e.hidden && !show_hidden {
                                 continue;
                             }
-                            self.all.push(Self::fs_entry(de.path(), name));
+                            self.all.push(e);
                         }
                     }
                     Err(e) => {
@@ -343,6 +365,77 @@ impl Pane {
         });
     }
 
+    fn loc_key(path: &Path, loc: &Loc) -> String {
+        match loc {
+            Loc::Fs => path.display().to_string(),
+            Loc::Archive { file, inner, .. } => format!("{}::{inner}", file.display()),
+            Loc::Results { title, .. } => format!("results::{title}"),
+        }
+    }
+
+    /// Zapamti trenutnu lokaciju pre prelaska na novu.
+    fn push_history(&mut self) {
+        if self.restoring || self.entries.is_empty() {
+            return;
+        }
+        let e = HistEntry {
+            path: self.path.clone(),
+            loc: self.loc.clone(),
+            cursor: self.entries.get(self.cursor).map(|e| e.name.clone()),
+        };
+        let key = Self::loc_key(&e.path, &e.loc);
+        if self.back.last().is_some_and(|l| Self::loc_key(&l.path, &l.loc) == key) {
+            return;
+        }
+        self.back.push(e);
+        if self.back.len() > 200 {
+            self.back.remove(0);
+        }
+        self.forward.clear();
+    }
+
+    fn current_entry(&self) -> HistEntry {
+        HistEntry { path: self.path.clone(), loc: self.loc.clone(), cursor: self.entries.get(self.cursor).map(|e| e.name.clone()) }
+    }
+
+    fn restore(&mut self, e: HistEntry, show_hidden: bool) {
+        self.restoring = true;
+        match e.loc {
+            Loc::Fs => self.navigate(e.path, show_hidden, e.cursor),
+            loc => {
+                self.loading = None;
+                self.path = e.path;
+                self.loc = loc;
+                self.reset_view();
+                self.load(show_hidden, e.cursor.or(Some("..".into())));
+            }
+        }
+        self.restoring = false;
+    }
+
+    pub fn can_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+    pub fn can_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    pub fn go_back(&mut self, show_hidden: bool) {
+        if let Some(e) = self.back.pop() {
+            let cur = self.current_entry();
+            self.forward.push(cur);
+            self.restore(e, show_hidden);
+        }
+    }
+
+    pub fn go_forward(&mut self, show_hidden: bool) {
+        if let Some(e) = self.forward.pop() {
+            let cur = self.current_entry();
+            self.back.push(cur);
+            self.restore(e, show_hidden);
+        }
+    }
+
     fn reset_view(&mut self) {
         self.selected.clear();
         self.entries.clear();
@@ -360,6 +453,7 @@ impl Pane {
             self.error = Some(tr!("Folder ne postoji: {}", path.display()));
             return;
         }
+        self.push_history();
         self.loc = Loc::Fs;
         self.loading = None;
         self.path = path;
@@ -385,6 +479,7 @@ impl Pane {
         self.loading = None;
         match res {
             Ok(list) => {
+                self.push_history();
                 self.path = file.parent().map(Path::to_path_buf).unwrap_or_default();
                 self.loc = Loc::Archive { file, inner: String::new(), list: Arc::new(list) };
                 self.reset_view();
@@ -395,6 +490,7 @@ impl Pane {
     }
 
     pub fn show_results(&mut self, title: String, items: Vec<PathBuf>, root: PathBuf, show_hidden: bool) {
+        self.push_history();
         self.loading = None;
         self.path = root.clone();
         self.loc = Loc::Results { title, items: Arc::new(items), root };
@@ -403,6 +499,7 @@ impl Pane {
     }
 
     fn set_inner(&mut self, new_inner: String, keep: Option<String>, show_hidden: bool) {
+        self.push_history();
         if let Loc::Archive { inner, .. } = &mut self.loc {
             *inner = new_inner;
         }
@@ -568,6 +665,7 @@ impl Pane {
     pub fn set_location(&mut self, path: PathBuf, loc: Option<Loc>, show_hidden: bool) {
         match loc {
             Some(l) => {
+                self.push_history();
                 self.loading = None;
                 self.path = path;
                 self.loc = l;
@@ -760,6 +858,25 @@ impl Pane {
                     return;
                 }
                 ui.spacing_mut().item_spacing.x = 0.0;
+                let (cb, cf) = (self.can_back(), self.can_forward());
+                if ui
+                    .add_enabled(cb, Button::new(RichText::new("←").color(if cb { pal.text } else { pal.weak })).frame(false))
+                    .on_hover_text(t("Nazad (Alt+←)"))
+                    .clicked()
+                {
+                    out.push(PaneOut::Activate);
+                    out.push(PaneOut::Back);
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add_enabled(cf, Button::new(RichText::new("→").color(if cf { pal.text } else { pal.weak })).frame(false))
+                    .on_hover_text(t("Napred (Alt+→)"))
+                    .clicked()
+                {
+                    out.push(PaneOut::Activate);
+                    out.push(PaneOut::Forward);
+                }
+                ui.add_space(8.0);
                 let crumb = |ui: &mut Ui, label: String, last: bool, color: egui::Color32| -> bool {
                     let txt = RichText::new(label).color(if last { pal.text } else { color });
                     let txt = if last { txt.strong() } else { txt };
@@ -782,29 +899,43 @@ impl Pane {
                     Loc::Archive { file, .. } => file.clone(),
                     _ => self.path.clone(),
                 };
-                let comps: Vec<_> = fs_path.components().collect();
+                // delovi putanje: (oznaka, puna putanja); radi i za "/" i za "C:\\"
+                let mut crumbs: Vec<(String, PathBuf)> = Vec::new();
+                let mut acc = PathBuf::new();
+                for c in fs_path.components() {
+                    acc.push(c.as_os_str());
+                    match c {
+                        std::path::Component::Prefix(p) => crumbs.push((p.as_os_str().to_string_lossy().into_owned(), acc.clone())),
+                        std::path::Component::RootDir => {
+                            if let Some(last) = crumbs.last_mut() {
+                                last.1 = acc.clone(); // "C:" + "\\" = koren diska
+                            } else {
+                                crumbs.push(("/".into(), acc.clone()));
+                            }
+                        }
+                        other => crumbs.push((other.as_os_str().to_string_lossy().into_owned(), acc.clone())),
+                    }
+                }
                 let inner_parts: Vec<String> = match &self.loc {
                     Loc::Archive { inner, .. } if !inner.is_empty() => inner.split('/').map(String::from).collect(),
                     _ => vec![],
                 };
-                let mut acc = PathBuf::new();
-                let total = comps.len() + inner_parts.len();
-                for (i, c) in comps.iter().enumerate() {
-                    acc.push(c.as_os_str());
-                    let label = if i == 0 { "/".to_string() } else { c.as_os_str().to_string_lossy().into_owned() };
+                let total = crumbs.len() + inner_parts.len();
+                let n_fs = crumbs.len();
+                for (i, (label, full)) in crumbs.into_iter().enumerate() {
                     let last = i + 1 == total;
-                    let is_arc = self.is_archive() && i + 1 == comps.len();
+                    let is_arc = self.is_archive() && i + 1 == n_fs;
                     if crumb(ui, label, last, if is_arc { pal.sel_text } else { pal.weak }) {
                         if last {
                             self.start_path_edit();
                         } else if is_arc {
                             nav_inner = Some(String::new());
                         } else {
-                            nav = Some(acc.clone());
+                            nav = Some(full);
                         }
                     }
                     if !last {
-                        ui.label(RichText::new(if i == 0 { " " } else { " › " }).color(pal.weak));
+                        ui.label(RichText::new(if i == 0 && !platform_win() { " " } else { " › " }).color(pal.weak));
                     }
                 }
                 let mut ia = String::new();
@@ -813,7 +944,7 @@ impl Pane {
                         ia.push('/');
                     }
                     ia.push_str(part);
-                    let last = comps.len() + k + 1 == total;
+                    let last = n_fs + k + 1 == total;
                     if crumb(ui, part.clone(), last, pal.weak) {
                         if last {
                             self.start_path_edit();
@@ -828,9 +959,9 @@ impl Pane {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (arrow, tip) = if id == "left" {
-                        ("⮞", t("Otvori ovu lokaciju i u desnom panelu (Alt+→)"))
+                        ("⮞", t("Otvori ovu lokaciju i u desnom panelu (Ctrl+Shift+→)"))
                     } else {
-                        ("⮜", t("Otvori ovu lokaciju i u levom panelu (Alt+←)"))
+                        ("⮜", t("Otvori ovu lokaciju i u levom panelu (Ctrl+Shift+←)"))
                     };
                     if ui.add(Button::new(RichText::new(arrow).color(pal.weak)).frame(false)).on_hover_text(tip).clicked() {
                         out.push(PaneOut::Activate);
@@ -1357,6 +1488,7 @@ impl Pane {
         }
 
         let rect = resp.response.rect;
+        self.frame_rect = rect;
         if ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(rect) {
             out.push(PaneOut::Activate);
         }
@@ -1384,6 +1516,10 @@ pub fn split_ext(e: &Entry) -> (&str, &str) {
         Some(i) if i > 0 && start + i + 1 < e.name.len() => (&e.name[..start + i], &e.name[start + i + 1..]),
         _ => (&e.name, ""),
     }
+}
+
+fn platform_win() -> bool {
+    crate::platform::IS_WINDOWS
 }
 
 /// Opseg selekcije u imenu: 0 = bez ekstenzije, 1 = celo ime, 2 = samo ekstenzija.

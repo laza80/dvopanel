@@ -45,6 +45,8 @@ pub struct Job {
 pub enum RootMode {
     Pkexec,
     Sudo(String),
+    /// Windows: program se pokreće kao administrator preko UAC prozora.
+    Uac,
 }
 
 #[derive(Clone, Debug)]
@@ -267,6 +269,21 @@ impl Job {
 
     /// Tekstualni prikaz root komande (da korisnik vidi šta tačno potvrđuje).
     pub fn root_preview(&self) -> String {
+        if crate::platform::IS_WINDOWS {
+            // na Windows-u nema shell komande: opis operacije
+            let names: Vec<String> = self
+                .sources
+                .iter()
+                .take(4)
+                .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .collect();
+            let src = if names.is_empty() { String::new() } else { names.join(", ") + if self.sources.len() > 4 { ", …" } else { "" } };
+            return match &self.kind {
+                JobKind::Delete { .. } => format!("{}: {}", self.title(), src),
+                JobKind::Extract { archive, .. } => format!("{}: {} → {}", self.title(), archive.display(), self.dest.display()),
+                _ => format!("{}: {} → {}", self.title(), src, self.dest.display()),
+            };
+        }
         let pre = match self.kind {
             JobKind::Extract { .. } => crate::i18n::t("(raspakuje se u privremeni folder, pa)\n"),
             JobKind::Pack { .. } => crate::i18n::t("(pakuje se u privremeni folder, pa)\n"),
@@ -314,7 +331,7 @@ pub fn spawn(job: Job, root: Option<RootMode>, ctx: eframe::egui::Context) -> Ar
 
 // ---------------------------------------------------------------- normalni režim
 
-fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
+pub(crate) fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
     match &job.kind {
         JobKind::Copy => {
             count_all(&job.sources, p);
@@ -498,7 +515,7 @@ fn copy_rec(src: &Path, dst: &Path, policy: Policy, p: &Progress) -> Result<(), 
     }
     if ft.is_symlink() {
         let l = fs::read_link(src).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da pročitam link"), src, e))?;
-        std::os::unix::fs::symlink(l, dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim link"), dst, e))?;
+        crate::platform::make_symlink(&l, dst).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da napravim link"), dst, e))?;
     } else if ft.is_file() {
         copy_file(src, dst, &md, p)?;
     }
@@ -556,7 +573,7 @@ fn move_one(s: &Path, t: &Path, policy: Policy, p: &Progress) -> Result<(), OpEr
             p.file_done();
             Ok(())
         }
-        Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+        Err(e) if crate::platform::is_cross_device(&e) => {
             // drugi disk: kopiraj pa obriši
             count_all(&[s.to_path_buf()], p);
             copy_rec(s, t, Policy::Overwrite, p)?;
@@ -571,12 +588,15 @@ fn move_one(s: &Path, t: &Path, policy: Policy, p: &Progress) -> Result<(), OpEr
 // ---------------------------------------------------------------- root režim
 
 fn run_root(job: &Job, mode: RootMode, p: &Progress) -> Result<(), OpError> {
+    if let RootMode::Uac = mode {
+        return run_uac(job, p);
+    }
     {
         let mut st = p.st.lock().unwrap();
         st.indeterminate = true;
         st.current = match mode {
             RootMode::Pkexec => crate::i18n::t("Čeka se potvrda lozinke…").into(),
-            RootMode::Sudo(_) => crate::i18n::t("Izvršava se kao administrator…").into(),
+            RootMode::Sudo(_) | RootMode::Uac => crate::i18n::t("Izvršava se kao administrator…").into(),
         };
     }
     // Raspakivanje/pakovanje: prvo kao običan korisnik u privremeni folder.
@@ -629,6 +649,7 @@ fn run_root_cmd(argv: Vec<OsString>, mode: RootMode, p: &Progress) -> Result<(),
             c.args(&argv);
             c
         }
+        RootMode::Uac => return run_uac_cmd(),
         RootMode::Sudo(_) => {
             let mut c = Command::new("sudo");
             c.args(["-S", "-k", "-p", ""]).arg("--").args(&argv);
@@ -681,5 +702,143 @@ fn run_root_cmd(argv: Vec<OsString>, mode: RootMode, p: &Progress) -> Result<(),
         } else {
             err
         })),
+    }
+}
+
+
+// ---------------------------------------------------------------- Windows UAC
+
+impl Job {
+    /// Tekstualni zapis posla (za administratorski proces na Windows-u).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        let kind = match &self.kind {
+            JobKind::Copy => "copy".to_string(),
+            JobKind::Move => "move".into(),
+            JobKind::Delete { permanent } => format!("delete:{}", *permanent as u8),
+            JobKind::Mkdir => "mkdir".into(),
+            JobKind::Rename => "rename".into(),
+            JobKind::Extract { total, .. } => format!("extract:{total}"),
+            JobKind::Pack { format } => format!("pack:{}", PackFormat::ALL.iter().position(|f| f == format).unwrap_or(0)),
+        };
+        out.push_str(&format!("kind={kind}\n"));
+        out.push_str(&format!("policy={}\n", if self.policy == Policy::Skip { "skip" } else { "overwrite" }));
+        out.push_str(&format!("dest={}\n", self.dest.display()));
+        for s in &self.sources {
+            out.push_str(&format!("src={}\n", s.display()));
+        }
+        if let JobKind::Extract { archive, items, base, .. } = &self.kind {
+            out.push_str(&format!("archive={}\nbase={base}\n", archive.display()));
+            for i in items {
+                out.push_str(&format!("item={i}\n"));
+            }
+        }
+        out
+    }
+
+    pub fn from_text(t: &str) -> Option<Job> {
+        let (mut kind, mut policy, mut dest, mut srcs) = (String::new(), Policy::Overwrite, PathBuf::new(), vec![]);
+        let (mut archive, mut base, mut items) = (PathBuf::new(), String::new(), vec![]);
+        for line in t.lines() {
+            let (k, v) = line.split_once('=')?;
+            match k {
+                "kind" => kind = v.to_string(),
+                "policy" => policy = if v == "skip" { Policy::Skip } else { Policy::Overwrite },
+                "dest" => dest = PathBuf::from(v),
+                "src" => srcs.push(PathBuf::from(v)),
+                "archive" => archive = PathBuf::from(v),
+                "base" => base = v.to_string(),
+                "item" => items.push(v.to_string()),
+                _ => {}
+            }
+        }
+        let (name, arg) = kind.split_once(':').unwrap_or((kind.as_str(), ""));
+        let kind = match name {
+            "copy" => JobKind::Copy,
+            "move" => JobKind::Move,
+            "delete" => JobKind::Delete { permanent: arg == "1" },
+            "mkdir" => JobKind::Mkdir,
+            "rename" => JobKind::Rename,
+            "extract" => JobKind::Extract { archive, items, base, total: arg.parse().unwrap_or(0) },
+            "pack" => JobKind::Pack { format: PackFormat::ALL[arg.parse::<usize>().unwrap_or(0).min(3)] },
+            _ => return None,
+        };
+        Some(Job::new(kind, srcs, dest, policy))
+    }
+}
+
+/// Izvršava posao u administratorskom procesu (poziva se iz main-a sa --elevated-job).
+pub fn run_elevated_job(job_file: &Path, result_file: &Path) -> i32 {
+    let res = fs::read_to_string(job_file)
+        .ok()
+        .and_then(|t| Job::from_text(&t))
+        .ok_or_else(|| OpError::msg("Neispravan opis posla."))
+        .and_then(|mut job| {
+            // u administratorskom procesu brisanje ide trajno (otpad pripada drugom korisniku)
+            if let JobKind::Delete { permanent } = &mut job.kind {
+                *permanent = true;
+            }
+            run_normal(&job, &Progress::default())
+        });
+    let (code, text) = match res {
+        Ok(()) => (0, "ok".to_string()),
+        Err(e) => (1, format!("err\n{}", e.msg)),
+    };
+    let _ = fs::write(result_file, text);
+    code
+}
+
+#[cfg(windows)]
+fn run_uac(job: &Job, p: &Progress) -> Result<(), OpError> {
+    {
+        let mut st = p.st.lock().unwrap();
+        st.indeterminate = true;
+        st.current = crate::i18n::t("Čeka se potvrda lozinke…").into();
+    }
+    let dir = crate::util::temp_dir().map_err(|e| OpError::msg(crate::tr!("Privremeni folder: {}", e)))?;
+    let jf = dir.join("job.txt");
+    let rf = dir.join("result.txt");
+    fs::write(&jf, job.to_text()).map_err(|e| OpError::msg(e.to_string()))?;
+    let r = crate::platform::run_elevated(&jf, &rf);
+    let result = fs::read_to_string(&rf).unwrap_or_default();
+    let _ = fs::remove_dir_all(&dir);
+    match r {
+        Err(true) => Err(OpError { msg: crate::i18n::t("Autorizacija je otkazana ili nije uspela.").into(), perm: false, auth_fail: true }),
+        Err(false) => Err(OpError::msg(crate::i18n::t("Autorizacija je otkazana ili nije uspela."))),
+        Ok(_) if result.starts_with("ok") => Ok(()),
+        Ok(code) => Err(OpError::msg(
+            result.strip_prefix("err\n").map(str::to_string).unwrap_or_else(|| crate::tr!("Komanda nije uspela (kod {}).", code)),
+        )),
+    }
+}
+
+#[cfg(not(windows))]
+fn run_uac(_job: &Job, _p: &Progress) -> Result<(), OpError> {
+    Err(OpError::msg("UAC"))
+}
+
+fn run_uac_cmd() -> Result<(), OpError> {
+    Err(OpError::msg("UAC"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn job_text_roundtrip() {
+        let j = Job::new(
+            JobKind::Extract { archive: PathBuf::from("/a b/x.zip"), items: vec!["d/e f".into(), "g".into()], base: "d".into(), total: 42 },
+            vec![PathBuf::from("/s1"), PathBuf::from("/s 2")],
+            PathBuf::from("/dest dir"),
+            Policy::Skip,
+        );
+        let k = Job::from_text(&j.to_text()).unwrap();
+        assert_eq!(k.kind, j.kind);
+        assert_eq!(k.sources, j.sources);
+        assert_eq!(k.dest, j.dest);
+        assert_eq!(k.policy, j.policy);
+        let p = Job::new(JobKind::Pack { format: PackFormat::TarXz }, vec![], PathBuf::from("x"), Policy::Overwrite);
+        assert_eq!(Job::from_text(&p.to_text()).unwrap().kind, p.kind);
     }
 }

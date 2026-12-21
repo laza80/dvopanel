@@ -1,6 +1,6 @@
 # Objavljivanje: promeni `version` u Cargo.toml i pošalji na main.
-# Ako release za tu verziju još ne postoji, GitHub sam kompajlira program,
-# napravi tag vX.Y.Z i objavi ga u Releases. Dvopanel (i install.sh) odatle preuzimaju nove verzije.
+# Ako release za tu verziju još ne postoji, GitHub kompajlira Linux i Windows verziju,
+# napravi tag vX.Y.Z i objavi ih u Releases. Dvopanel (install.sh / install.ps1) odatle preuzima nove verzije.
 name: Release
 
 on:
@@ -12,15 +12,16 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    # Ubuntu 24.04 = isti glibc kao Kubuntu 24.04, pa program radi na 24.04 i novijim
+  check:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      new: ${{ steps.ver.outputs.new }}
     steps:
       # Repo koristi SHA-256 git objekte, koje actions/checkout još ne podržava,
       # pa se kod preuzima običnim git clone-om (repo je javan, autorizacija nije potrebna).
       - name: Preuzimanje koda
         run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
-
       - name: Da li je ovo nova verzija?
         id: ver
         run: |
@@ -33,34 +34,71 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
+  linux:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    # Ubuntu 24.04 = isti glibc kao Kubuntu 24.04, pa program radi na 24.04 i novijim
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Preuzimanje koda
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.ver.outputs.new == 'true'
       - uses: Swatinem/rust-cache@v2
-        if: steps.ver.outputs.new == 'true'
-
       - name: Build i testovi
-        if: steps.ver.outputs.new == 'true'
         run: |
           cargo build --release --locked
           cargo test --release --locked
-
       - name: Pakovanje
-        if: steps.ver.outputs.new == 'true'
         run: |
           mkdir -p dist/dvopanel
           cp target/release/dvopanel dist/dvopanel-x86_64-linux
           (cd dist && sha256sum dvopanel-x86_64-linux > dvopanel-x86_64-linux.sha256)
           cp -r target/release/dvopanel assets install.sh dvopanel.desktop README.md dist/dvopanel/
           tar czf dist/dvopanel-x86_64-linux.tar.gz -C dist dvopanel
-
-      - uses: softprops/action-gh-release@v2
-        if: steps.ver.outputs.new == 'true'
+          rm -rf dist/dvopanel
+      - uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ steps.ver.outputs.version }}
-          name: Dvopanel ${{ steps.ver.outputs.version }}
+          name: linux
+          path: dist/*
+
+  windows:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preuzimanje koda
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build i testovi
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+      - name: Pakovanje
+        run: |
+          mkdir -p dist
+          cp target/release/dvopanel.exe dist/dvopanel-x86_64-windows.exe
+          (cd dist && sha256sum dvopanel-x86_64-windows.exe | sed 's/\*//' > dvopanel-x86_64-windows.exe.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+  release:
+    needs: [check, linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check.outputs.version }}
+          name: Dvopanel ${{ needs.check.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
-          files: |
-            dist/dvopanel-x86_64-linux
-            dist/dvopanel-x86_64-linux.sha256
-            dist/dvopanel-x86_64-linux.tar.gz
+          files: dist/*

@@ -7,7 +7,7 @@ use crate::pane::{Activation, Cmd, Pane, PaneOut};
 use crate::search;
 use crate::update::{self, Updater};
 use crate::theme::{self, palette, Palette};
-use crate::util::{self, expand, human_size, spawn_detached};
+use crate::util::{self, expand, human_size};
 use eframe::egui::{
     self, Align, Align2, Button, CentralPanel, Context, CursorIcon, Event, Frame, Id, Key, Layout,
     Margin, Modal, Modifiers, Panel, PointerButton, ProgressBar, Rect, ResizeDirection, RichText,
@@ -16,7 +16,6 @@ use eframe::egui::{
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -102,13 +101,38 @@ pub struct App {
     font: Option<PathBuf>,
     font_list: Option<Vec<(String, PathBuf)>>,
     last_zoom: Option<Instant>,
+    /// Providnost pozadine 0–100 %.
+    transparency: u8,
+    /// Prozor je otvoren kao providan (menja se tek posle restarta).
+    transparent_window: bool,
+    blur_ok: bool,
 }
 
-fn state_file() -> PathBuf {
+pub fn state_file() -> PathBuf {
+    if crate::platform::IS_WINDOWS {
+        if let Some(a) = std::env::var_os("APPDATA") {
+            return PathBuf::from(a).join("Dvopanel").join("state");
+        }
+    }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| util::home().join(".config"));
     base.join("dvopanel").join("state")
+}
+
+/// Podrazumevana providnost: 10 % na Linux-u; na Windows-u 0 dok se ne potvrdi da radi.
+pub const DEFAULT_TRANSPARENCY: u8 = if cfg!(windows) { 0 } else { 10 };
+
+/// Providnost iz podešavanja (čita se pre otvaranja prozora).
+pub fn startup_transparency() -> u8 {
+    std::fs::read_to_string(state_file())
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("transparency=").and_then(|v| v.trim().parse::<u8>().ok()))
+        })
+        .unwrap_or(DEFAULT_TRANSPARENCY)
+        .min(100)
 }
 
 impl App {
@@ -117,6 +141,7 @@ impl App {
         let (mut left, mut right, mut hidden, mut dark) = (home.clone(), home.clone(), false, true);
         let mut xmas = false;
         let mut zoom = 1.0f32;
+        let mut transparency = DEFAULT_TRANSPARENCY;
         let mut font: Option<PathBuf> = None;
         let mut lang = crate::i18n::Lang::En;
         let mut bookmarks = Vec::new();
@@ -130,6 +155,7 @@ impl App {
                         "hidden" => hidden = v == "1",
                         "dark" => dark = v == "1",
                         "xmas" => xmas = v == "1",
+                        "transparency" => transparency = v.parse::<u8>().unwrap_or(DEFAULT_TRANSPARENCY).min(100),
                         "zoom" => zoom = v.parse().unwrap_or(1.0f32).clamp(0.7, 2.5),
                         "font" if !v.is_empty() => font = Some(PathBuf::from(v)),
                         "lang" => lang = if v == "sr" { crate::i18n::Lang::Sr } else { crate::i18n::Lang::En },
@@ -145,6 +171,8 @@ impl App {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::i18n::set_lang(lang);
         theme::apply(&cc.egui_ctx, dark, xmas);
+        let transparent_window = startup_transparency() > 0;
+        let blur_ok = transparent_window && crate::platform::enable_blur(cc);
         let updater = Updater::new();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         if now.saturating_sub(update_checked) >= 20 * 3600 {
@@ -176,6 +204,9 @@ impl App {
             font,
             font_list: None,
             last_zoom: None,
+            transparency,
+            transparent_window,
+            blur_ok,
         }
     }
 
@@ -193,9 +224,10 @@ impl App {
         }
         s.push_str(&format!("update_checked={}\n", self.update_checked));
         s.push_str(&format!(
-            "zoom={:.2}\nfont={}\n",
+            "zoom={:.2}\nfont={}\ntransparency={}\n",
             self.zoom,
-            self.font.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+            self.font.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+            self.transparency
         ));
         s.push_str(&format!("xmas={}\nlang={}\n", self.xmas as u8, if crate::i18n::lang() == crate::i18n::Lang::Sr { "sr" } else { "en" }));
         if s != self.saved_state {
@@ -219,7 +251,7 @@ impl App {
     }
 
     fn open_external(&mut self, f: &std::path::Path) {
-        if !spawn_detached(Command::new("xdg-open").arg(f)) {
+        if !crate::platform::open_external(f) {
             self.message(t("Greška"), t("Ne mogu da pokrenem xdg-open."), None);
         }
     }
@@ -288,10 +320,7 @@ impl App {
             Cmd::Rename => self.panes[a].start_rename(),
             Cmd::Terminal => {
                 let dir = self.panes[a].path.clone();
-                let ok = spawn_detached(Command::new("konsole").arg("--workdir").arg(&dir).current_dir(&dir))
-                    || spawn_detached(Command::new("x-terminal-emulator").current_dir(&dir))
-                    || spawn_detached(Command::new("gnome-terminal").arg("--working-directory").arg(&dir));
-                if !ok {
+                if !crate::platform::open_terminal(&dir) {
                     self.message(t("Greška"), t("Nije pronađen terminal (konsole)."), None);
                 }
             }
@@ -375,6 +404,16 @@ impl App {
                     s.root = self.panes[a].path.display().to_string();
                 }
             }
+        }
+    }
+
+    /// Boje sa primenjenom providnošću pozadina.
+    fn pal(&self) -> Palette {
+        let p = palette(self.dark, self.xmas);
+        if self.transparent_window {
+            p.with_opacity(1.0 - self.transparency as f32 / 100.0)
+        } else {
+            p
         }
     }
 
@@ -627,7 +666,9 @@ impl App {
     }
 
     fn start_root(&mut self, job: Job) {
-        if self.has_pkexec {
+        if crate::platform::IS_WINDOWS {
+            self.start(job, Some(RootMode::Uac));
+        } else if self.has_pkexec {
             self.start(job, Some(RootMode::Pkexec));
         } else {
             self.dialog = Dialog::SudoPass { job, pw: String::new(), error: None, focus: true };
@@ -815,11 +856,17 @@ impl App {
                 }
             }
         }
-        if k(Modifiers::ALT, Key::ArrowRight) {
+        if k(Modifiers::CTRL | Modifiers::SHIFT, Key::ArrowRight) {
             self.send_to_other(0);
         }
-        if k(Modifiers::ALT, Key::ArrowLeft) {
+        if k(Modifiers::CTRL | Modifiers::SHIFT, Key::ArrowLeft) {
             self.send_to_other(1);
+        }
+        if k(Modifiers::ALT, Key::ArrowLeft) {
+            self.panes[a].go_back(sh);
+        }
+        if k(Modifiers::ALT, Key::ArrowRight) {
+            self.panes[a].go_forward(sh);
         }
         if k(Modifiers::CTRL, Key::Plus) || k(Modifiers::CTRL, Key::Equals) {
             self.set_zoom(self.zoom * 1.1);
@@ -869,7 +916,7 @@ impl App {
     // ------------------------------------------------------------ dijalozi
 
     fn dialogs(&mut self) {
-        let pal = palette(self.dark, self.xmas);
+        let pal = self.pal();
         let ctx = self.ctx.clone();
 
         if let Some(r) = &self.running {
@@ -1157,7 +1204,13 @@ impl App {
                     });
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(if has_pk { t("Sistem će tražiti vašu lozinku (pkexec).") } else { t("Tražiće se vaša sudo lozinka.") })
+                        RichText::new(if crate::platform::IS_WINDOWS {
+                            t("Windows će zatražiti dozvolu administratora (UAC).")
+                        } else if has_pk {
+                            t("Sistem će tražiti vašu lozinku (pkexec).")
+                        } else {
+                            t("Tražiće se vaša sudo lozinka.")
+                        })
                             .small()
                             .color(pal.weak),
                     );
@@ -1280,7 +1333,7 @@ impl App {
         if !self.search.open {
             return;
         }
-        let pal = palette(self.dark, self.xmas);
+        let pal = self.pal();
         let ctx = self.ctx.clone();
         let mut close = false;
         let mut goto: Option<PathBuf> = None;
@@ -1666,14 +1719,14 @@ impl App {
                     .font
                     .as_ref()
                     .and_then(|f| list.iter().find(|(_, p)| p == f).map(|(n, _)| n.clone()))
-                    .unwrap_or_else(|| t("Podrazumevani (Noto Sans)").to_string());
+                    .unwrap_or_else(|| default_font_label().to_string());
                 let mut chosen: Option<Option<PathBuf>> = None;
                 egui::ComboBox::from_id_salt("font")
                     .selected_text(current)
                     .width(300.0)
                     .height(360.0)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(self.font.is_none(), t("Podrazumevani (Noto Sans)")).clicked() {
+                        if ui.selectable_label(self.font.is_none(), default_font_label()).clicked() {
                             chosen = Some(None);
                         }
                         for (name, path) in list.iter() {
@@ -1706,6 +1759,30 @@ impl App {
             ui.label("");
             ui.label(RichText::new(t("Ctrl + točkić miša iznad liste, ili Ctrl + / Ctrl − / Ctrl 0")).small().color(pal.weak));
             ui.end_row();
+
+            ui.label(RichText::new(t("Providnost")).color(pal.weak));
+            ui.horizontal(|ui| {
+                let mut v = self.transparency as f32;
+                if ui.add(egui::Slider::new(&mut v, 0.0..=100.0).step_by(5.0).suffix(" %")).changed() {
+                    self.transparency = v as u8;
+                }
+                if ui.button("10 %").clicked() {
+                    self.transparency = 10;
+                }
+            });
+            ui.end_row();
+            let note = if !self.transparent_window && self.transparency > 0 {
+                Some(t("Uključuje se posle ponovnog pokretanja programa."))
+            } else if self.transparent_window && !self.blur_ok {
+                Some(t("Zamućenje nije dostupno; pozadina je samo providna."))
+            } else {
+                None
+            };
+            if let Some(n) = note {
+                ui.label("");
+                ui.label(RichText::new(n).small().color(pal.sel_text));
+                ui.end_row();
+            }
         });
 
         ui.add_space(10.0);
@@ -1769,6 +1846,10 @@ impl App {
         });
         close
     }
+}
+
+fn default_font_label() -> &'static str {
+    if crate::platform::IS_WINDOWS { t("Podrazumevani (Segoe UI)") } else { t("Podrazumevani (Noto Sans)") }
 }
 
 /// Dugme donje trake: ikonica, naziv i taster.
@@ -1939,8 +2020,29 @@ impl eframe::App for App {
             }
         }
 
-        let pal = palette(self.dark, self.xmas);
+        let pal = self.pal();
         let mut cmds: Vec<Cmd> = Vec::new();
+        // bočni tasteri miša: nazad / napred u panelu ispod miša (ili aktivnom)
+        if idle && self.diff.is_none() {
+            let (b, f, pos) = self.ctx.input(|i| {
+                (
+                    i.pointer.button_pressed(PointerButton::Extra1),
+                    i.pointer.button_pressed(PointerButton::Extra2),
+                    i.pointer.hover_pos(),
+                )
+            });
+            if b || f {
+                let k = pos
+                    .and_then(|p| self.panes.iter().position(|pn| pn.list_rect.expand(60.0).contains(p)))
+                    .unwrap_or(self.active);
+                self.active = k;
+                if b {
+                    self.panes[k].go_back(self.show_hidden);
+                } else {
+                    self.panes[k].go_forward(self.show_hidden);
+                }
+            }
+        }
         // Ctrl + točkić iznad liste: tačno jedan korak po pomeraju (samo u prvom prolazu frejma)
         if self.ctx.current_pass_index() == 0 {
             let (steps, pos): (i32, Option<egui::Pos2>) = self.ctx.input(|i| {
@@ -1996,8 +2098,10 @@ impl eframe::App for App {
             let active = self.active;
             let sh = self.show_hidden;
             let diff = &mut self.diff;
-            CentralPanel::default()
-                .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 10, right: 10, top: 8, bottom: if diff.is_some() { 10 } else { 2 } }))
+            // kod providnosti pozadina se crta samo između panela, da se slojevi ne sabiraju
+            let central_fill = if self.transparent_window && diff.is_none() { egui::Color32::TRANSPARENT } else { pal.bg };
+            let central = CentralPanel::default()
+                .frame(Frame::new().fill(central_fill).inner_margin(Margin { left: 10, right: 10, top: 8, bottom: if diff.is_some() { 10 } else { 2 } }))
                 .show(ui, |ui| {
                     if let Some(d) = diff {
                         if d.ui(ui, &pal) {
@@ -2012,6 +2116,26 @@ impl eframe::App for App {
                         }
                     });
                 });
+            if central_fill == egui::Color32::TRANSPARENT {
+                // pozadina samo oko i između panela
+                let r = central.response.rect;
+                let (a, b) = (panes[0].frame_rect, panes[1].frame_rect);
+                if a.is_positive() && b.is_positive() {
+                    let p = self.ctx.layer_painter(egui::LayerId::background());
+                    let (top, bot) = (a.top().min(b.top()), a.bottom().max(b.bottom()));
+                    for s in [
+                        Rect::from_min_max(r.min, egui::pos2(r.right(), top)),
+                        Rect::from_min_max(egui::pos2(r.left(), bot), r.max),
+                        Rect::from_min_max(egui::pos2(r.left(), top), egui::pos2(a.left(), bot)),
+                        Rect::from_min_max(egui::pos2(a.right(), top), egui::pos2(b.left(), bot)),
+                        Rect::from_min_max(egui::pos2(b.right(), top), egui::pos2(r.right(), bot)),
+                    ] {
+                        if s.is_positive() {
+                            p.rect_filled(s, 0.0, pal.bg);
+                        }
+                    }
+                }
+            }
         }
         for (k, o) in outs_all {
             match o {
@@ -2037,6 +2161,8 @@ impl eframe::App for App {
                     }
                 }
                 PaneOut::SendToOther => self.send_to_other(k),
+                PaneOut::Back => self.panes[k].go_back(self.show_hidden),
+                PaneOut::Forward => self.panes[k].go_forward(self.show_hidden),
                 PaneOut::RemoveBookmark(i) => {
                     if i < self.bookmarks.len() {
                         self.bookmarks.remove(i);
@@ -2061,6 +2187,14 @@ impl eframe::App for App {
             .layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("winborder")))
             .rect_stroke(r, 0.0, Stroke::new(1.0, pal.pane_border), egui::StrokeKind::Inside);
         self.ctx.request_repaint_after(Duration::from_millis(1000));
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        if self.transparent_window {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            visuals.panel_fill.to_normalized_gamma_f32()
+        }
     }
 
     fn on_exit(&mut self) {

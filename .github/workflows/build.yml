@@ -1,0 +1,35 @@
+# Probni build Linux i Windows verzije na svakoj grani osim main (ništa se ne objavljuje).
+# Gotovi programi su dostupni kao "Artifacts" na stranici pokretanja (potrebna prijava na GitHub).
+name: Build
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preuzimanje koda
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY.git" .
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build i testovi
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dvopanel-${{ runner.os }}
+          path: |
+            target/release/dvopanel
+            target/release/dvopanel.exe
+          if-no-files-found: ignore

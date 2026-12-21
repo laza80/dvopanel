@@ -135,31 +135,17 @@ fn dos_time(date: u16, time: u16) -> Option<SystemTime> {
 }
 
 fn local_time(y: i32, mo: i32, d: i32, h: i32, mi: i32, s: i32) -> Option<SystemTime> {
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        tm.tm_year = y - 1900;
-        tm.tm_mon = mo - 1;
-        tm.tm_mday = d;
-        tm.tm_hour = h;
-        tm.tm_min = mi;
-        tm.tm_sec = s;
-        tm.tm_isdst = -1;
-        let t = libc::mktime(&mut tm);
-        if t < 0 {
-            None
-        } else {
-            Some(UNIX_EPOCH + Duration::from_secs(t as u64))
-        }
-    }
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(y, mo as u32, d as u32, h as u32, mi as u32, s as u32)
+        .earliest()
+        .map(SystemTime::from)
 }
 
 fn to_local_parts(t: SystemTime) -> (i32, i32, i32, i32, i32, i32) {
-    let secs = t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as libc::time_t;
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&secs, &mut tm);
-        (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
-    }
+    use chrono::{Datelike, Timelike};
+    let d = chrono::DateTime::<chrono::Local>::from(t);
+    (d.year(), d.month() as i32, d.day() as i32, d.hour() as i32, d.minute() as i32, d.second() as i32)
 }
 
 fn tar_reader(kind: Kind, f: File) -> Result<Box<dyn Read>, String> {
@@ -321,8 +307,7 @@ impl ExtractCtx<'_> {
         }
         let f = w.into_inner().map_err(|e| e.to_string())?;
         if let Some(m) = mode {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = f.set_permissions(fs::Permissions::from_mode(m & 0o7777));
+            crate::platform::set_mode(&f, m);
         }
         if let Some(t) = mtime {
             let _ = f.set_modified(t);
@@ -354,7 +339,7 @@ pub fn extract(archive: &Path, cx: &ExtractCtx) -> Result<(), String> {
                         let _ = fs::create_dir_all(p);
                     }
                     let _ = fs::remove_file(&t);
-                    let _ = std::os::unix::fs::symlink(l, &t);
+                    let _ = crate::platform::make_symlink(std::path::Path::new(&l), &t);
                 } else {
                     let mode = f.unix_mode();
                     let mt = f.last_modified().and_then(|d| dos_time(d.datepart(), d.timepart()));
@@ -379,7 +364,7 @@ pub fn extract(archive: &Path, cx: &ExtractCtx) -> Result<(), String> {
                             let _ = fs::create_dir_all(p);
                         }
                         let _ = fs::remove_file(&t);
-                        let _ = std::os::unix::fs::symlink(l, &t);
+                        let _ = crate::platform::make_symlink(&l, &t);
                     }
                 } else if et.is_file() || et == tar::EntryType::Continuous || et == tar::EntryType::GNUSparse {
                     let mt = h.mtime().ok().map(|s| UNIX_EPOCH + Duration::from_secs(s));
@@ -503,10 +488,9 @@ pub fn pack(
                         return Err(crate::i18n::t("Operacija je otkazana.").into());
                     }
                     let md = fs::symlink_metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
-                    use std::os::unix::fs::PermissionsExt;
                     let mut o = SimpleFileOptions::default()
                         .compression_method(zip::CompressionMethod::Deflated)
-                        .unix_permissions(md.permissions().mode() & 0o7777)
+                        .unix_permissions(crate::platform::file_mode(&md, p))
                         .large_file(md.len() > 0xffff_0000);
                     if let Ok(t) = md.modified() {
                         let (y, mo, d, h, mi, s) = to_local_parts(t);

@@ -32,4 +32,16 @@ fn main() {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .unwrap_or_default();
     println!("cargo:rustc-env=DVOPANEL_COMMIT={commit}");
+
+    // Windows: ikonica i opis u .exe fajlu
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/dvopanel.ico");
+        res.set("ProductName", "Dvopanel");
+        res.set("FileDescription", "Dvopanel - two-panel file manager");
+        res.set("LegalCopyright", "Unlicense (public domain)");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=Windows resursi nisu ugrađeni: {e}");
+        }
+    }
 }

@@ -24,6 +24,21 @@ pub struct Palette {
     pub title: Color32,
 }
 
+impl Palette {
+    /// Pozadine (prozor, paneli, naslovna traka) sa datom neprozirnošću 0–1; tekst ostaje pun.
+    pub fn with_opacity(mut self, a: f32) -> Self {
+        let a = a.clamp(0.0, 1.0);
+        let f = |c: Color32| {
+            let [r, g, b, _] = c.to_srgba_unmultiplied();
+            Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8)
+        };
+        self.bg = f(self.bg);
+        self.pane = f(self.pane);
+        self.title = f(self.title);
+        self
+    }
+}
+
 pub fn palette(dark: bool, xmas: bool) -> Palette {
     if xmas {
         return xmas_palette(dark);
@@ -197,6 +212,9 @@ pub fn paint_xmas(p: &egui::Painter, rect: egui::Rect, time: f64, dark: bool) {
     }
 }
 
+#[cfg(windows)]
+const DEFAULT_FONTS: [&str; 3] = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf", "C:\\Windows\\Fonts\\tahoma.ttf"];
+#[cfg(not(windows))]
 const DEFAULT_FONTS: [&str; 5] = [
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
@@ -226,7 +244,44 @@ pub fn load_fonts(ctx: &egui::Context, custom: Option<&std::path::Path>) -> bool
     ok
 }
 
+/// Windows: fontovi iz sistemskog i korisničkog foldera, imena iz samih fajlova.
+#[cfg(windows)]
+pub fn system_fonts() -> Vec<(String, std::path::PathBuf)> {
+    let mut dirs = vec![std::path::PathBuf::from("C:\\Windows\\Fonts")];
+    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(std::path::PathBuf::from(l).join("Microsoft\\Windows\\Fonts"));
+    }
+    let mut best: std::collections::BTreeMap<String, (u8, std::path::PathBuf)> = Default::default();
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if ext != "ttf" && ext != "otf" {
+                continue;
+            }
+            let Ok(data) = std::fs::read(&p) else { continue };
+            let Ok(face) = ttf_parser::Face::parse(&data, 0) else { continue };
+            let name = |id: u16| {
+                face.names().into_iter().filter(|n| n.name_id == id).find_map(|n| n.to_string())
+            };
+            let Some(fam) = name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| name(ttf_parser::name_id::FAMILY)) else { continue };
+            let st = name(ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY)
+                .or_else(|| name(ttf_parser::name_id::SUBFAMILY))
+                .unwrap_or_default()
+                .to_lowercase();
+            let score = if st == "regular" || st == "normal" || st == "book" || st == "roman" { 0 } else if st.contains("bold") || st.contains("italic") { 9 } else { 1 };
+            let e = best.entry(fam).or_insert((u8::MAX, Default::default()));
+            if score < e.0 {
+                *e = (score, p.clone());
+            }
+        }
+    }
+    best.into_iter().filter(|(_, (s, _))| *s < 9).map(|(f, (_, p))| (f, p)).collect()
+}
+
 /// Fontovi instalirani na sistemu (porodica, fajl regularnog stila), preko fc-list.
+#[cfg(not(windows))]
 pub fn system_fonts() -> Vec<(String, std::path::PathBuf)> {
     let out = std::process::Command::new("fc-list")
         .args(["--format", "%{family[0]}|%{style[0]}|%{file}\n"])

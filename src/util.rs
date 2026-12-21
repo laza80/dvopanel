@@ -1,7 +1,5 @@
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::time::SystemTime;
 
 pub fn human_size(b: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -22,49 +20,10 @@ pub fn human_size(b: u64) -> String {
 }
 
 pub fn format_time(t: SystemTime) -> String {
-    let secs = match t.duration_since(UNIX_EPOCH) {
-        Ok(d) => d.as_secs() as libc::time_t,
-        Err(_) => return String::new(),
-    };
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&secs, &mut tm).is_null() {
-            return String::new();
-        }
-        format!(
-            "{:02}.{:02}.{:04}  {:02}:{:02}",
-            tm.tm_mday,
-            tm.tm_mon + 1,
-            tm.tm_year + 1900,
-            tm.tm_hour,
-            tm.tm_min
-        )
-    }
+    chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y  %H:%M").to_string()
 }
 
-fn cpath(p: &Path) -> Option<CString> {
-    CString::new(p.as_os_str().as_bytes()).ok()
-}
-
-/// Da li trenutni korisnik sme da piše u dati folder.
-pub fn writable(p: &Path) -> bool {
-    cpath(p)
-        .map(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 })
-        .unwrap_or(false)
-}
-
-/// (slobodno, ukupno) u bajtovima.
-pub fn disk_space(p: &Path) -> Option<(u64, u64)> {
-    let c = cpath(p)?;
-    unsafe {
-        let mut s: libc::statvfs = std::mem::zeroed();
-        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
-            return None;
-        }
-        let f = s.f_frsize as u64;
-        Some((s.f_bavail as u64 * f, s.f_blocks as u64 * f))
-    }
-}
+pub use crate::platform::{disk_space, home, writable};
 
 pub fn find_in_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -73,18 +32,12 @@ pub fn find_in_path(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
-}
-
 /// "~/x" -> "/home/korisnik/x"
 pub fn expand(s: &str) -> PathBuf {
     let s = s.trim();
     if s == "~" {
         home()
-    } else if let Some(rest) = s.strip_prefix("~/") {
+    } else if let Some(rest) = s.strip_prefix("~/").or_else(|| s.strip_prefix("~\\")) {
         home().join(rest)
     } else {
         PathBuf::from(s)
@@ -114,10 +67,13 @@ pub fn spawn_detached(cmd: &mut std::process::Command) -> bool {
 pub fn temp_dir() -> std::io::Result<PathBuf> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(0);
-    let base = std::env::temp_dir().join(format!("dvopanel-{}", unsafe { libc::getuid() }));
+    let base = std::env::temp_dir().join(format!("dvopanel-{}", crate::platform::user_tag()));
     std::fs::create_dir_all(&base)?;
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700));
+    }
     let d = base.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&d)?;
     Ok(d)
@@ -125,7 +81,7 @@ pub fn temp_dir() -> std::io::Result<PathBuf> {
 
 /// Briše privremene foldere ovog procesa (poziva se pri izlasku).
 pub fn cleanup_temp() {
-    let base = std::env::temp_dir().join(format!("dvopanel-{}", unsafe { libc::getuid() }));
+    let base = std::env::temp_dir().join(format!("dvopanel-{}", crate::platform::user_tag()));
     let pre = format!("{}-", std::process::id());
     if let Ok(rd) = std::fs::read_dir(&base) {
         for e in rd.flatten() {
