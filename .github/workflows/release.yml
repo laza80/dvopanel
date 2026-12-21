@@ -1,39 +1,48 @@
-# Kad se pošalje tag vX.Y.Z, GitHub sam kompajlira program i objavljuje ga u Releases.
-# Dvopanel (i install.sh) odatle preuzimaju nove verzije.
+# Objavljivanje: promeni `version` u Cargo.toml i pošalji na main.
+# Ako release za tu verziju još ne postoji, GitHub sam kompajlira program,
+# napravi tag vX.Y.Z i objavi ga u Releases. Dvopanel (i install.sh) odatle preuzimaju nove verzije.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  release:
     # Ubuntu 24.04 = isti glibc kao Kubuntu 24.04, pa program radi na 24.04 i novijim
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verzija u Cargo.toml mora da odgovara tagu
+      - name: Da li je ovo nova verzija?
+        id: ver
         run: |
           V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$V" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag je $GITHUB_REF_NAME, a Cargo.toml kaže $V"
-            exit 1
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null; then
+            echo "Verzija $V je već objavljena — ništa se ne radi."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.ver.outputs.new == 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.ver.outputs.new == 'true'
 
-      - name: Build
-        run: cargo build --release --locked
-
-      - name: Testovi
-        run: cargo test --release --locked
+      - name: Build i testovi
+        if: steps.ver.outputs.new == 'true'
+        run: |
+          cargo build --release --locked
+          cargo test --release --locked
 
       - name: Pakovanje
+        if: steps.ver.outputs.new == 'true'
         run: |
           mkdir -p dist/dvopanel
           cp target/release/dvopanel dist/dvopanel-x86_64-linux
@@ -42,7 +51,11 @@ jobs:
           tar czf dist/dvopanel-x86_64-linux.tar.gz -C dist dvopanel
 
       - uses: softprops/action-gh-release@v2
+        if: steps.ver.outputs.new == 'true'
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Dvopanel ${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: |
             dist/dvopanel-x86_64-linux

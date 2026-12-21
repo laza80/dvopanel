@@ -22,10 +22,11 @@ Isključivanje: promenljiva okruženja `DVOPANEL_NO_UPDATE=1`.
 
 ## Objavljivanje nove verzije (za razvoj)
 
-1. Promeni `version` u `Cargo.toml` (npr. `0.3.0`) i commit-uj.
-2. `git tag v0.3.0 && git push origin main v0.3.0`
-3. GitHub Actions sam kompajlira program i objavi ga u Releases (oko 5 minuta).
-   Svi instalirani Dvopaneli će ponuditi ažuriranje.
+1. Promeni `version` u `Cargo.toml` (npr. `0.3.0`), commit-uj i pošalji na `main`.
+2. GitHub Actions vidi novu verziju, sam kompajlira program, napravi tag `v0.3.0` i objavi Release (oko 5–10 minuta).
+3. Svi instalirani Dvopaneli će ponuditi ažuriranje.
+
+Commit-ovi bez promene verzije ne objavljuju ništa.
 
 Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh install.sh --build`.
 
