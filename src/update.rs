@@ -212,7 +212,7 @@ mod tests {
     #[ignore]
     fn local_install() {
         let exe = std::path::PathBuf::from("/tmp/updtest/bin/dvopanel");
-        super::install("9.9.9", &exe).unwrap();
+        super::install(&std::env::var("DVOPANEL_TEST_VER").unwrap_or("9.9.9".into()), &exe).unwrap();
         // pokvaren checksum mora da odbije
         unsafe { std::env::set_var("DVOPANEL_UPDATE_URL", "http://127.0.0.1:8765/bad") };
         assert!(super::install("9.9.9", &exe).is_err());
