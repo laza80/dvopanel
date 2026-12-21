@@ -11,8 +11,8 @@ and **❄** turns on a subtle Christmas variant of either theme. Your choice is 
 
 ## Settings and About
 
-**⚙** in the title bar (or a click on the logo) opens Settings: language, theme, **font** (any font installed
-on the system) and **list size**. The same window shows the version, build date and an update check.
+**⚙** in the title bar (or a click on the logo) opens Settings: language, theme, **font in panels** (any font
+installed on the system; labels and buttons keep the system font) and **list size**. The same window shows the version, build date and an update check.
 
 - **Ctrl + mouse wheel** over a list (or Ctrl + / Ctrl − / Ctrl 0) changes the size of rows, text and icons in the panels.
 - **Path bar:** click on the current folder name or the empty space next to the path and the whole path is selected,
@@ -20,9 +20,10 @@ on the system) and **list size**. The same window shows the version, build date 
 - **⮞ / ⮜** (or **Ctrl+Shift+→ / Ctrl+Shift+←**) opens the active panel's location in the other panel too.
 - **← / →** next to the path (or **Alt+← / Alt+→**, or the back/forward buttons on the mouse) go back and forward
   through the folders, archives and search results the panel has visited.
-- **Transparency** (Settings, 0–100 %, default 10 % on Linux): the window background becomes see-through and the
-  desktop behind it is blurred (KDE Plasma blur effect; on Wayland the window runs through XWayland for this).
-  On Windows it uses the acrylic effect and is off by default.
+- **Transparency** (Settings, 0–100 %, default 10 % on Linux): the window background becomes see-through.
+- **Blur**: the desktop behind the window is blurred by KDE's compositor (native Wayland and X11). Settings can turn
+  the KDE blur effect on and set its **strength (1–15)** — note that this is a system-wide KDE setting that applies to
+  all blurred windows. On Windows the acrylic effect is used (fixed strength) and transparency is off by default.
 
 ## Installation
 

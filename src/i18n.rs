@@ -250,6 +250,13 @@ const EN: &[(&str, &str)] = &[
     ("🔒 administratorski režim", "🔒 administrator mode"),
     ("🔒 sudo lozinka", "🔒 sudo password"),
     // dodato ručno
+    ("Font u panelima", "Font in panels"),
+    ("Zamućenje", "Blur"),
+    ("uključeno", "on"),
+    ("jačina", "strength"),
+    ("KDE podešavanje: važi za sve prozore sa zamućenjem (Podešavanja sistema → Efekti radne površine → Zamućenje).", "KDE setting: applies to all blurred windows (System Settings → Desktop Effects → Blur)."),
+    ("Windows acrylic efekat (jačina je fiksna).", "Windows acrylic effect (fixed strength)."),
+    ("Potreban je KDE Plasma (KWin).", "Requires KDE Plasma (KWin)."),
     ("Podrazumevani (Segoe UI)", "Default (Segoe UI)"),
     ("Providnost", "Transparency"),
     ("Uključuje se posle ponovnog pokretanja programa.", "Takes effect after restarting the program."),

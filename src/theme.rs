@@ -228,23 +228,35 @@ const DEFAULT_FONTS: [&str; 5] = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ];
 
-/// Postavlja font interfejsa. `custom` = putanja do .ttf/.otf; ako ne može da se učita,
-/// koristi se KDE-ov podrazumevani (Noto Sans). Vraća false ako izabrani font nije učitan.
-pub fn load_fonts(ctx: &egui::Context, custom: Option<&std::path::Path>) -> bool {
+/// Font za liste u panelima (menja se u Podešavanjima, kao i veličina); ostatak interfejsa je fiksan.
+pub fn panel_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name("panel".into()))
+}
+
+/// Fontovi: interfejs uvek koristi sistemski podrazumevani font (Noto Sans / Segoe UI),
+/// a liste u panelima `panel` porodicu: izabrani font ili isti podrazumevani.
+/// Vraća false ako izabrani font ne može da se učita.
+pub fn load_fonts(ctx: &egui::Context, panel: Option<&std::path::Path>) -> bool {
     let mut fonts = FontDefinitions::default();
-    let mut ok = true;
-    let mut bytes = custom.and_then(|p| std::fs::read(p).ok());
-    if custom.is_some() && bytes.is_none() {
-        ok = false;
-    }
-    if bytes.is_none() {
-        bytes = DEFAULT_FONTS.iter().find_map(|c| std::fs::read(c).ok());
-    }
-    if let Some(b) = bytes {
+    let fallback: Vec<String> = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut ui_fam = fallback.clone();
+    if let Some(b) = DEFAULT_FONTS.iter().find_map(|c| std::fs::read(c).ok()) {
         fonts.font_data.insert("system".into(), Arc::new(FontData::from_owned(b)));
-        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
-        // podrazumevani egui fontovi ostaju kao rezerva (emoji, simboli)
+        ui_fam.insert(0, "system".into());
     }
+    let mut panel_fam = ui_fam.clone();
+    let mut ok = true;
+    if let Some(p) = panel {
+        match std::fs::read(p) {
+            Ok(b) => {
+                fonts.font_data.insert("panel".into(), Arc::new(FontData::from_owned(b)));
+                panel_fam.insert(0, "panel".into());
+            }
+            Err(_) => ok = false,
+        }
+    }
+    fonts.families.insert(FontFamily::Proportional, ui_fam);
+    fonts.families.insert(FontFamily::Name("panel".into()), panel_fam);
     ctx.set_fonts(fonts);
     ok
 }

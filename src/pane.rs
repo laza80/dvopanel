@@ -4,7 +4,7 @@ use crate::drives::{drive_of, Drive};
 use crate::theme::Palette;
 use crate::util::{format_time, human_size, name_matches_any};
 use eframe::egui::{
-    self, text_selection::CCursorRange, Align, Align2, Button, FontId, Frame, Id, Key, Layout, Margin,
+    self, text_selection::CCursorRange, Align, Align2, Button, Frame, Id, Key, Layout, Margin,
     Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use std::collections::HashSet;
@@ -1066,7 +1066,7 @@ impl Pane {
             {
                 let painter = ui.painter();
                 let arrow = |k: SortKey| if self.sort == k { if self.asc { " ▲" } else { " ▼" } } else { "" };
-                let f = FontId::proportional(12.5 * zc.sqrt().max(0.9));
+                let f = crate::theme::panel_font(12.5 * zc.sqrt().max(0.9));
                 painter.text(hrect.left_center() + egui::vec2(30.0 * z, 0.0), Align2::LEFT_CENTER, tr!("Ime{}", arrow(SortKey::Name)), f.clone(), pal.weak);
                 painter.text(egui::pos2(hrect.left() + name_w, hrect.center().y), Align2::LEFT_CENTER, tr!("Ekst{}", arrow(SortKey::Ext)), f.clone(), pal.weak);
                 painter.text(egui::pos2(hrect.left() + name_w + ext_w + size_w - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Veličina{}", arrow(SortKey::Size)), f.clone(), pal.weak);
@@ -1196,7 +1196,7 @@ impl Pane {
                                 }
                                 let resp = ui.put(
                                     edit_rect,
-                                    TextEdit::singleline(&mut r.text).id(tid).margin(Margin::symmetric(4, 2)).font(FontId::proportional(14.0 * z)),
+                                    TextEdit::singleline(&mut r.text).id(tid).margin(Margin::symmetric(4, 2)).font(crate::theme::panel_font(14.0 * z)),
                                 );
                                 if r.init > 0 {
                                     // izbor se postavlja nekoliko frejmova, dok polje ne dobije fokus
@@ -1210,7 +1210,7 @@ impl Pane {
                             } else {
                                 let (base, ext) = split_ext(e);
                                 let name = if e.is_link && !e.parent_link { format!("{base}  →") } else { base.to_string() };
-                                np.text(rect.left_center() + egui::vec2(30.0 * z, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0 * z), col);
+                                np.text(rect.left_center() + egui::vec2(30.0 * z, 0.0), Align2::LEFT_CENTER, name, crate::theme::panel_font(14.0 * z), col);
                                 if !ext.is_empty() {
                                     let er = Rect::from_min_max(
                                         egui::pos2(rect.left() + name_w, rect.top()),
@@ -1220,7 +1220,7 @@ impl Pane {
                                         egui::pos2(er.left(), rect.center().y),
                                         Align2::LEFT_CENTER,
                                         ext,
-                                        FontId::proportional(13.0 * zc),
+                                        crate::theme::panel_font(13.0 * zc),
                                         if is_sel { pal.sel_text } else { col.gamma_multiply(0.8) },
                                     );
                                 }
@@ -1229,12 +1229,12 @@ impl Pane {
                                         egui::pos2(rect.left() + name_w + ext_w + size_w - 8.0, rect.center().y),
                                         Align2::RIGHT_CENTER,
                                         human_size(e.size),
-                                        FontId::proportional(13.0 * zc),
+                                        crate::theme::panel_font(13.0 * zc),
                                         if is_sel { pal.sel_text } else { pal.weak },
                                     );
                                 }
                                 if let Some(t) = e.modified {
-                                    painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, format_time(t), FontId::proportional(13.0 * zc), pal.weak);
+                                    painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, format_time(t), crate::theme::panel_font(13.0 * zc), pal.weak);
                                 }
                             }
 

@@ -106,6 +106,8 @@ pub struct App {
     /// Prozor je otvoren kao providan (menja se tek posle restarta).
     transparent_window: bool,
     blur_ok: bool,
+    /// Stanje KDE zamućenja (uključeno, jačina), pročitano kad se otvore Podešavanja.
+    kde_blur: Option<Option<(bool, u8)>>,
 }
 
 pub fn state_file() -> PathBuf {
@@ -207,6 +209,7 @@ impl App {
             transparency,
             transparent_window,
             blur_ok,
+            kde_blur: None,
         }
     }
 
@@ -1514,6 +1517,7 @@ impl App {
             let (r, lr) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
             paint_logo(ui.painter(), r, pal);
             if lr.on_hover_text(t("O programu")).clicked() {
+                self.kde_blur = None;
                 self.dialog = Dialog::Settings;
             }
             ui.add_space(4.0);
@@ -1541,7 +1545,8 @@ impl App {
                     .on_hover_text(t("Podešavanja i O programu"))
                     .clicked()
                 {
-                    self.dialog = Dialog::Settings;
+                    self.kde_blur = None;
+                self.dialog = Dialog::Settings;
                 }
                 ui.add_space(12.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -1712,7 +1717,7 @@ impl App {
             });
             ui.end_row();
 
-            ui.label(RichText::new(t("Font")).color(pal.weak));
+            ui.label(RichText::new(t("Font u panelima")).color(pal.weak));
             ui.horizontal(|ui| {
                 let list = self.font_list.get_or_insert_with(theme::system_fonts);
                 let current = self
@@ -1771,6 +1776,49 @@ impl App {
                 }
             });
             ui.end_row();
+            // ---------- zamućenje (KDE kompozitor / Windows acrylic)
+            ui.label(RichText::new(t("Zamućenje")).color(pal.weak));
+            let state = *self.kde_blur.get_or_insert_with(crate::platform::kde_blur_state);
+            match state {
+                Some((mut on, mut strength)) => {
+                    ui.horizontal(|ui| {
+                        if ui.checkbox(&mut on, t("uključeno")).changed() {
+                            crate::platform::kde_set_blur_enabled(on);
+                            self.kde_blur = Some(Some((on, strength)));
+                        }
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(t("jačina")).color(pal.weak));
+                        let r = ui.add_enabled(on, egui::Slider::new(&mut strength, 1..=15));
+                        if r.changed() {
+                            self.kde_blur = Some(Some((on, strength)));
+                        }
+                        // primeni kad se klizač pusti (ili promeni tastaturom)
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            crate::platform::kde_set_blur_strength(strength);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    ui.label(
+                        RichText::new(t("KDE podešavanje: važi za sve prozore sa zamućenjem (Podešavanja sistema → Efekti radne površine → Zamućenje)."))
+                            .small()
+                            .color(pal.weak),
+                    );
+                }
+                None => {
+                    ui.label(
+                        RichText::new(if crate::platform::IS_WINDOWS {
+                            t("Windows acrylic efekat (jačina je fiksna).")
+                        } else {
+                            t("Potreban je KDE Plasma (KWin).")
+                        })
+                        .small()
+                        .color(pal.weak),
+                    );
+                }
+            }
+            ui.end_row();
+
             let note = if !self.transparent_window && self.transparency > 0 {
                 Some(t("Uključuje se posle ponovnog pokretanja programa."))
             } else if self.transparent_window && !self.blur_ok {

@@ -11,8 +11,8 @@ a **❄** uključuje diskretnu božićnu varijantu obe teme. Izbor se pamti.
 
 ## Podešavanja i O programu
 
-**⚙** u naslovnoj traci (ili klik na logo) otvara Podešavanja: jezik, tema, **font** (bilo koji font instaliran
-na sistemu) i **veličina liste**. Isti prozor prikazuje verziju, datum builda i proveru ažuriranja.
+**⚙** u naslovnoj traci (ili klik na logo) otvara Podešavanja: jezik, tema, **font u panelima** (bilo koji font
+instaliran na sistemu; natpisi i dugmad ostaju u sistemskom fontu) i **veličina liste**. Isti prozor prikazuje verziju, datum builda i proveru ažuriranja.
 
 - **Ctrl + točkić miša** iznad liste (ili Ctrl + / Ctrl − / Ctrl 0) menja veličinu redova, teksta i ikonica u panelima.
 - **Putanja:** klik na ime trenutnog foldera ili na prazan prostor pored putanje izabere celu putanju,
@@ -20,9 +20,10 @@ na sistemu) i **veličina liste**. Isti prozor prikazuje verziju, datum builda i
 - **⮞ / ⮜** (ili **Ctrl+Shift+→ / Ctrl+Shift+←**) otvara lokaciju aktivnog panela i u drugom panelu.
 - **← / →** pored putanje (ili **Alt+← / Alt+→**, ili bočni tasteri miša) vraćaju nazad i napred kroz foldere,
   arhive i rezultate pretrage koje je panel posetio.
-- **Providnost** (Podešavanja, 0–100 %, podrazumevano 10 % na Linux-u): pozadina prozora postaje providna, a radna
-  površina iza nje zamućena (KDE Plasma efekat zamućenja; na Wayland-u prozor za to ide kroz XWayland).
-  Na Windows-u se koristi acrylic efekat i podrazumevano je isključen.
+- **Providnost** (Podešavanja, 0–100 %, podrazumevano 10 % na Linux-u): pozadina prozora postaje providna.
+- **Zamućenje**: radnu površinu iza prozora zamućuje KDE-ov kompozitor (Wayland i X11). U Podešavanjima se KDE efekat
+  zamućenja uključuje i podešava mu se **jačina (1–15)** — to je sistemsko KDE podešavanje i važi za sve prozore sa
+  zamućenjem. Na Windows-u se koristi acrylic efekat (fiksna jačina), a providnost je podrazumevano isključena.
 
 ## Instalacija
 

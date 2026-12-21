@@ -204,18 +204,28 @@ pub fn open_terminal(dir: &Path) -> bool {
 
 // ------------------------------------------------------------------ zamućenje pozadine
 
-/// Uključuje zamućenje iza providnog prozora: KWin (X11/XWayland) ili Windows acrylic.
-pub fn enable_blur(handle: &impl raw_window_handle::HasWindowHandle) -> bool {
+/// Uključuje zamućenje iza providnog prozora:
+/// KWin na Wayland-u (org_kde_kwin_blur), KWin na X11 (_KDE_NET_WM_BLUR_BEHIND_REGION) ili Windows acrylic.
+pub fn enable_blur<H>(handle: &H) -> bool
+where
+    H: raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle,
+{
     #[cfg(target_os = "linux")]
     {
-        use raw_window_handle::RawWindowHandle;
+        use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
         let Ok(h) = handle.window_handle() else { return false };
-        let win: u32 = match h.as_raw() {
-            RawWindowHandle::Xlib(x) => x.window as u32,
-            RawWindowHandle::Xcb(x) => x.window.get(),
-            _ => return false,
-        };
-        kde_blur(win).is_ok()
+        match h.as_raw() {
+            RawWindowHandle::Xlib(x) => kde_blur_x11(x.window as u32).is_ok(),
+            RawWindowHandle::Xcb(x) => kde_blur_x11(x.window.get()).is_ok(),
+            RawWindowHandle::Wayland(w) => {
+                let Ok(d) = handle.display_handle() else { return false };
+                match d.as_raw() {
+                    RawDisplayHandle::Wayland(d) => wl_blur::enable(d.display.as_ptr(), w.surface.as_ptr()).is_ok(),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
     }
     #[cfg(windows)]
     {
@@ -230,7 +240,7 @@ pub fn enable_blur(handle: &impl raw_window_handle::HasWindowHandle) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn kde_blur(win: u32) -> Result<(), Box<dyn std::error::Error>> {
+fn kde_blur_x11(win: u32) -> Result<(), Box<dyn std::error::Error>> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
@@ -240,6 +250,121 @@ fn kde_blur(win: u32) -> Result<(), Box<dyn std::error::Error>> {
     conn.change_property32(PropMode::REPLACE, win, atom, AtomEnum::CARDINAL, &[])?;
     conn.flush()?;
     Ok(())
+}
+
+/// KWin zamućenje za Wayland prozor, preko KDE protokola (isto kao Konsole, Dolphin…).
+#[cfg(target_os = "linux")]
+mod wl_blur {
+    use wayland_client::backend::{Backend, ObjectId};
+    use wayland_client::globals::{registry_queue_init, GlobalListContents};
+    use wayland_client::protocol::{wl_registry, wl_surface::WlSurface};
+    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+    use wayland_protocols_plasma::blur::client::{org_kde_kwin_blur::OrgKdeKwinBlur, org_kde_kwin_blur_manager::OrgKdeKwinBlurManager};
+
+    struct State;
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+        fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    }
+    impl Dispatch<OrgKdeKwinBlurManager, ()> for State {
+        fn event(_: &mut Self, _: &OrgKdeKwinBlurManager, _: <OrgKdeKwinBlurManager as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    }
+    impl Dispatch<OrgKdeKwinBlur, ()> for State {
+        fn event(_: &mut Self, _: &OrgKdeKwinBlur, _: <OrgKdeKwinBlur as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    }
+
+    pub fn enable(display: *mut std::ffi::c_void, surface: *mut std::ffi::c_void) -> Result<(), Box<dyn std::error::Error>> {
+        // Safety: pokazivači dolaze od winit-a i važe dok prozor postoji
+        let backend = unsafe { Backend::from_foreign_display(display.cast()) };
+        let conn = Connection::from_backend(backend);
+        let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
+        let qh = queue.handle();
+        let mgr: OrgKdeKwinBlurManager = globals.bind(&qh, 1..=1, ())?;
+        let sid = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast())? };
+        let surface = WlSurface::from_id(&conn, sid)?;
+        let blur = mgr.create(&surface, &qh, ());
+        blur.set_region(None); // ceo prozor
+        blur.commit(); // primenjuje se uz sledeći commit površine (sledeći frejm)
+        queue.roundtrip(&mut State)?;
+        // objekti moraju da žive koliko i prozor
+        std::mem::forget((blur, mgr, queue, conn));
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------------ KDE jačina zamućenja
+
+/// Pokreće prvi dostupan program iz liste (npr. kreadconfig6 pa kreadconfig5) i vraća izlaz.
+#[cfg(target_os = "linux")]
+fn run_first(cmds: &[&str], args: &[&str]) -> Option<String> {
+    cmds.iter().find_map(|c| {
+        Command::new(c)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn kwin_dbus(method: &str, arg: &str) -> Option<String> {
+    let out = Command::new("dbus-send")
+        .args([
+            "--session",
+            "--print-reply",
+            "--dest=org.kde.KWin",
+            "/Effects",
+            &format!("org.kde.kwin.Effects.{method}"),
+            &format!("string:{arg}"),
+        ])
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Stanje KDE efekta zamućenja: (uključen, jačina 1–15). None ako nismo u KDE-u.
+pub fn kde_blur_state() -> Option<(bool, u8)> {
+    #[cfg(target_os = "linux")]
+    {
+        let loaded = kwin_dbus("isEffectLoaded", "blur")?.contains("boolean true");
+        let strength = run_first(
+            &["kreadconfig6", "kreadconfig5"],
+            &["--file", "kwinrc", "--group", "Effect-blur", "--key", "BlurStrength", "--default", "5"],
+        )
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5u8)
+        .clamp(1, 15);
+        Some((loaded, strength))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Uključuje/isključuje KDE efekat zamućenja (sistemski, kao u Podešavanjima sistema).
+pub fn kde_set_blur_enabled(on: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        let v = if on { "true" } else { "false" };
+        let _ = run_first(&["kwriteconfig6", "kwriteconfig5"], &["--file", "kwinrc", "--group", "Plugins", "--key", "blurEnabled", v]);
+        let _ = kwin_dbus(if on { "loadEffect" } else { "unloadEffect" }, "blur");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = on;
+}
+
+/// Jačina KDE zamućenja 1–15 (sistemsko podešavanje, važi za sve prozore sa zamućenjem).
+pub fn kde_set_blur_strength(n: u8) {
+    #[cfg(target_os = "linux")]
+    {
+        let n = n.clamp(1, 15).to_string();
+        let _ = run_first(&["kwriteconfig6", "kwriteconfig5"], &["--file", "kwinrc", "--group", "Effect-blur", "--key", "BlurStrength", &n]);
+        let _ = kwin_dbus("reconfigureEffect", "blur");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = n;
 }
 
 // ------------------------------------------------------------------ Windows: UAC

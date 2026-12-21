@@ -44,9 +44,9 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([760.0, 440.0]),
         ..Default::default()
     };
-    // KWin zamućenje radi preko X11 svojstva; na Wayland sesiji prozor ide kroz XWayland
+    // DVOPANEL_X11=1 forsira X11 (XWayland) umesto Wayland-a, ako zatreba
     #[cfg(target_os = "linux")]
-    if transparent && std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::var_os("DVOPANEL_WAYLAND").is_none() {
+    if std::env::var_os("DVOPANEL_X11").is_some() {
         opts.event_loop_builder = Some(Box::new(|b| {
             use winit::platform::x11::EventLoopBuilderExtX11;
             b.with_x11();
