@@ -2,7 +2,7 @@
 
 **English** · [Srpski](README.sr.md)
 
-A clean two-panel file manager for Linux (Kubuntu), written in Rust (egui).
+A clean two-panel file manager for Linux (Kubuntu) and Windows, written in Rust (egui).
 
 ## Language and look
 
@@ -17,9 +17,29 @@ on the system) and **list size**. The same window shows the version, build date 
 - **Ctrl + mouse wheel** over a list (or Ctrl + / Ctrl − / Ctrl 0) changes the size of rows, text and icons in the panels.
 - **Path bar:** click on the current folder name or the empty space next to the path and the whole path is selected,
   ready for Ctrl+C (or type a new path and press Enter). **⧉** copies the path with one click.
-- **⮞ / ⮜** (or **Alt+→ / Alt+←**) opens the active panel's location in the other panel too.
+- **⮞ / ⮜** (or **Ctrl+Shift+→ / Ctrl+Shift+←**) opens the active panel's location in the other panel too.
+- **← / →** next to the path (or **Alt+← / Alt+→**, or the back/forward buttons on the mouse) go back and forward
+  through the folders, archives and search results the panel has visited.
+- **Transparency** (Settings, 0–100 %, default 10 % on Linux): the window background becomes see-through and the
+  desktop behind it is blurred (KDE Plasma blur effect; on Wayland the window runs through XWayland for this).
+  On Windows it uses the acrylic effect and is off by default.
 
 ## Installation
+
+### Windows 10/11 (x64)
+
+In PowerShell, one command, no administrator rights:
+
+```powershell
+irm https://raw.githubusercontent.com/laza80/dvopanel/main/install.ps1 | iex
+```
+
+The program goes to `%LOCALAPPDATA%\Programs\Dvopanel` with a Start menu shortcut, and updates itself like on Linux.
+Installed this way there is no SmartScreen warning. If you download `dvopanel-x86_64-windows.exe` from Releases
+in a browser instead, Windows warns that the program is unsigned: *More info → Run anyway*.
+Administrator operations (e.g. copying into `C:\Program Files`) ask for permission through the standard UAC dialog.
+
+### Linux
 
 On Kubuntu 24.04 or newer (x86_64), one command, no sudo:
 

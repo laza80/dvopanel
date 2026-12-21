@@ -2,7 +2,7 @@
 
 [English](README.md) · **Srpski**
 
-Dvopanelni fajl menadžer za Linux (Kubuntu), napisan u Rustu (egui).
+Dvopanelni fajl menadžer za Linux (Kubuntu) i Windows, napisan u Rustu (egui).
 
 ## Jezik i izgled
 
@@ -17,9 +17,29 @@ na sistemu) i **veličina liste**. Isti prozor prikazuje verziju, datum builda i
 - **Ctrl + točkić miša** iznad liste (ili Ctrl + / Ctrl − / Ctrl 0) menja veličinu redova, teksta i ikonica u panelima.
 - **Putanja:** klik na ime trenutnog foldera ili na prazan prostor pored putanje izabere celu putanju,
   spremnu za Ctrl+C (ili upiši novu putanju i Enter). **⧉** kopira putanju jednim klikom.
-- **⮞ / ⮜** (ili **Alt+→ / Alt+←**) otvara lokaciju aktivnog panela i u drugom panelu.
+- **⮞ / ⮜** (ili **Ctrl+Shift+→ / Ctrl+Shift+←**) otvara lokaciju aktivnog panela i u drugom panelu.
+- **← / →** pored putanje (ili **Alt+← / Alt+→**, ili bočni tasteri miša) vraćaju nazad i napred kroz foldere,
+  arhive i rezultate pretrage koje je panel posetio.
+- **Providnost** (Podešavanja, 0–100 %, podrazumevano 10 % na Linux-u): pozadina prozora postaje providna, a radna
+  površina iza nje zamućena (KDE Plasma efekat zamućenja; na Wayland-u prozor za to ide kroz XWayland).
+  Na Windows-u se koristi acrylic efekat i podrazumevano je isključen.
 
 ## Instalacija
+
+### Windows 10/11 (x64)
+
+U PowerShell-u, jednom komandom, bez administratorskih prava:
+
+```powershell
+irm https://raw.githubusercontent.com/laza80/dvopanel/main/install.ps1 | iex
+```
+
+Program ide u `%LOCALAPPDATA%\Programs\Dvopanel`, sa prečicom u Start meniju, i sam se ažurira kao na Linux-u.
+Ovako instaliran ne izaziva SmartScreen upozorenje. Ako umesto toga skineš `dvopanel-x86_64-windows.exe` iz Releases
+preko browsera, Windows upozorava da program nije potpisan: *Više informacija → Ipak pokreni*.
+Operacije koje traže administratora (npr. kopiranje u `C:\Program Files`) traže dozvolu kroz standardni UAC prozor.
+
+### Linux
 
 Na Kubuntu 24.04 ili novijem (x86_64), jednom komandom, bez sudo:
 
