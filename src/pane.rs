@@ -50,6 +50,8 @@ pub enum PaneOut {
     SendToOther,
     Back,
     Forward,
+    /// Počelo je prevlačenje (stavke su označene / pod kursorom).
+    DragStart,
 }
 
 #[derive(Clone)]
@@ -643,6 +645,21 @@ impl Pane {
         }
     }
 
+    /// Red liste ispod tačke ekrana (za prevlačenje).
+    pub fn row_at(&self, pos: Pos2) -> Option<usize> {
+        if !self.list_rect.contains(pos) {
+            return None;
+        }
+        let i = ((pos.y - self.list_rect.top() + self.scroll_offset) / self.row_h()).floor();
+        (i >= 0.0 && (i as usize) < self.entries.len()).then_some(i as usize)
+    }
+
+    pub fn row_rect(&self, i: usize) -> Rect {
+        let h = self.row_h();
+        let top = self.list_rect.top() + i as f32 * h - self.scroll_offset;
+        Rect::from_min_size(egui::pos2(self.list_rect.left(), top), egui::vec2(self.list_rect.width(), h)).intersect(self.list_rect)
+    }
+
     pub fn row_h(&self) -> f32 {
         (ROW_H * self.zoom).round()
     }
@@ -1116,6 +1133,7 @@ impl Pane {
             let pointer = ui.input(|i| i.pointer.hover_pos());
             let mut hovered_row: Option<usize> = None;
             let mut clicked: Option<(usize, Modifiers, bool)> = None;
+            let mut drag_start: Option<usize> = None;
             let mut rename = self.rename.take();
             let mut rename_done: Option<Option<(PathBuf, String)>> = None;
             let n = self.entries.len();
@@ -1126,7 +1144,7 @@ impl Pane {
                     sa.show_rows(ui, row_h, n, |ui, range| {
                         for i in range {
                             let e = &self.entries[i];
-                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click_and_drag());
                             if pointer.is_some_and(|p| rect.contains(p)) && ui.clip_rect().contains(pointer.unwrap()) {
                                 hovered_row = Some(i);
                             }
@@ -1238,6 +1256,9 @@ impl Pane {
                                 }
                             }
 
+                            if !editing && !e.parent_link && resp.drag_started_by(PointerButton::Primary) {
+                                drag_start = Some(i);
+                            }
                             if !editing {
                                 if resp.double_clicked() {
                                     clicked = Some((i, Modifiers::NONE, true));
@@ -1259,6 +1280,17 @@ impl Pane {
                 if let Some((p, name)) = done {
                     out.push(PaneOut::Rename(p, name));
                 }
+            }
+
+            // ---------- početak prevlačenja (levi taster)
+            if let Some(i) = drag_start {
+                if !self.selected.contains(&self.entries[i].path) {
+                    self.selected.clear();
+                    self.cursor = i;
+                }
+                self.click_rename = None;
+                out.push(PaneOut::Activate);
+                out.push(PaneOut::DragStart);
             }
 
             // ---------- levi klik

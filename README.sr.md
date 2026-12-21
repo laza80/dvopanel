@@ -80,6 +80,14 @@ Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh 
 | Desni klik (zadržan ~½ s) | meni sa opcijama |
 | Ctrl+klik / Shift+klik | označavanje kao u drugim programima |
 
+## Prevlačenje (drag & drop)
+
+- **Levim tasterom** prevuci fajlove iz jednog panela u drugi (ili na folder u bilo kojoj listi): pusti = **kopiraj**,
+  drži **Shift** = **premesti**. Pojavi se ista potvrda kao kod F5/F6. Prevlačenje iz arhive raspakuje. Esc otkazuje.
+- Fajlovi spušteni **iz Dolphin-a / Explorer-a** u panel kopiraju se tamo (Windows i KDE X11 sesija;
+  na Plasma Wayland-u grafička biblioteka još ne prima spuštene fajlove).
+- Prevlačenje iz Dvopanela **u druge programe** nije podržano — koristi F5/F6.
+
 ## Tastatura
 
 | Taster | Radnja |

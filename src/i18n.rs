@@ -250,6 +250,7 @@ const EN: &[(&str, &str)] = &[
     ("🔒 administratorski režim", "🔒 administrator mode"),
     ("🔒 sudo lozinka", "🔒 sudo password"),
     // dodato ručno
+    ("{} stavki", "{} items"),
     ("Font u panelima", "Font in panels"),
     ("Zamućenje", "Blur"),
     ("uključeno", "on"),

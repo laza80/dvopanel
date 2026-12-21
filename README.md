@@ -70,6 +70,14 @@ To disable: environment variable `DVOPANEL_NO_UPDATE=1`.
 | Right click (held ~½ s) | context menu |
 | Ctrl+click / Shift+click | selection as in other programs |
 
+## Drag & drop
+
+- **Left-drag** files from one panel to the other (or onto a folder in either list): drop = **copy**,
+  hold **Shift** = **move**. The same confirmation as F5/F6 appears. Dragging out of an archive extracts. Esc cancels.
+- Dropping files **from Dolphin / Explorer** into a panel copies them there (Windows and KDE X11 sessions;
+  on Plasma Wayland the windowing library does not receive drops yet).
+- Dragging from Dvopanel **into other programs** is not supported — use F5/F6 or Ctrl+C there.
+
 ## Keyboard
 
 | Key | Action |

@@ -56,6 +56,16 @@ enum ClipSrc {
     Archive { file: PathBuf, items: Vec<String>, base: String, total: u64 },
 }
 
+/// Stavke koje se prevlače mišem.
+struct Drag {
+    from: usize,
+    src: ClipSrc,
+    count: usize,
+    first: String,
+    /// Shift je držan u poslednjem frejmu prevlačenja (premesti umesto kopiraj).
+    shift: bool,
+}
+
 struct Clip {
     cut: bool,
     src: ClipSrc,
@@ -108,6 +118,7 @@ pub struct App {
     blur_ok: bool,
     /// Stanje KDE zamućenja (uključeno, jačina), pročitano kad se otvore Podešavanja.
     kde_blur: Option<Option<(bool, u8)>>,
+    drag: Option<Drag>,
 }
 
 pub fn state_file() -> PathBuf {
@@ -210,6 +221,7 @@ impl App {
             transparent_window,
             blur_ok,
             kde_blur: None,
+            drag: None,
         }
     }
 
@@ -418,6 +430,130 @@ impl App {
         } else {
             p
         }
+    }
+
+    /// Prevlačenje između panela: senka uz miš, isticanje cilja, spuštanje otvara isti dijalog kao F5/F6.
+    fn handle_drag(&mut self, pal: &Palette) {
+        let Some(drag) = &self.drag else { return };
+        let ctx = self.ctx.clone();
+        let (pos, released, down, shift, esc) = ctx.input(|i| {
+            (
+                i.pointer.hover_pos().or(i.pointer.interact_pos()),
+                i.pointer.button_released(PointerButton::Primary),
+                i.pointer.button_down(PointerButton::Primary),
+                i.modifiers.shift,
+                i.key_pressed(Key::Escape),
+            )
+        });
+        if esc {
+            self.drag = None;
+            return;
+        }
+        // taster i miš mogu biti pušteni u istom trenutku: važi stanje dok se prevlačilo
+        let shift = shift || (released && drag.shift);
+        // cilj: panel ispod miša; ako je miš na folderu u listi, taj folder
+        let target = pos.and_then(|p| self.panes.iter().position(|pn| pn.frame_rect.contains(p)));
+        let folder_row = match (target, pos) {
+            (Some(t), Some(p)) => self.panes[t].row_at(p).filter(|&r| {
+                let e = &self.panes[t].entries[r];
+                e.is_dir && e.arc.is_none() && !(t == drag.from && self.panes[t].selected.contains(&e.path))
+            }),
+            _ => None,
+        };
+        let dest: Option<(usize, PathBuf)> = target.and_then(|t| {
+            if !self.panes[t].is_fs() && folder_row.is_none() {
+                return None;
+            }
+            match folder_row {
+                Some(r) => Some((t, self.panes[t].entries[r].path.clone())),
+                None if t != drag.from => Some((t, self.panes[t].path.clone())),
+                None => None,
+            }
+        });
+
+        if released || !down {
+            let d = self.drag.take().unwrap();
+            if let Some((t, dir)) = dest {
+                if !self.panes[t].is_fs() && !dir.is_dir() {
+                    return;
+                }
+                self.active = d.from;
+                match d.src {
+                    ClipSrc::Files(sources) => {
+                        self.dialog = Dialog::CopyMove { mv: shift, sources, dest: dir.display().to_string(), focus: true };
+                    }
+                    ClipSrc::Archive { file, items, base, total } => {
+                        self.dialog = Dialog::ExtractTo { archive: file, items, base, total, dest: dir.display().to_string(), focus: true };
+                    }
+                }
+            } else if target.is_some_and(|t| self.panes[t].is_archive()) {
+                self.message(t("Arhiva"), t("U otvorenu arhivu se ne može kopirati.\nZa pravljenje arhive koristi Spakuj (Alt+F5)."), None);
+            }
+            return;
+        }
+
+        // prikaz: isticanje cilja i "senka" uz miš
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("drag")));
+        if let Some((t, _)) = &dest {
+            match folder_row {
+                Some(r) => {
+                    painter.rect_stroke(self.panes[*t].row_rect(r), 5.0, Stroke::new(2.0, pal.accent), egui::StrokeKind::Inside);
+                }
+                None => {
+                    painter.rect_stroke(self.panes[*t].frame_rect.shrink(1.0), 10.0, Stroke::new(2.5, pal.accent), egui::StrokeKind::Inside);
+                }
+            }
+        }
+        if let Some(p) = pos {
+            let is_arc = matches!(drag.src, ClipSrc::Archive { .. });
+            let verb = if is_arc { t("Raspakuj") } else if shift { t("Premesti") } else { t("Kopiraj") };
+            let what = if drag.count == 1 { drag.first.clone() } else { tr!("{} stavki", drag.count) };
+            let text = if dest.is_some() { format!("{verb}: {what}") } else { what };
+            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.5), pal.text);
+            let r = Rect::from_min_size(p + egui::vec2(16.0, 12.0), galley.size() + egui::vec2(16.0, 10.0));
+            painter.rect_filled(r, 6.0, pal.popup);
+            painter.rect_stroke(r, 6.0, Stroke::new(1.0, if dest.is_some() { pal.accent } else { pal.pane_border }), egui::StrokeKind::Inside);
+            painter.galley(r.min + egui::vec2(8.0, 5.0), galley, pal.text);
+        }
+        if let Some(d) = &mut self.drag {
+            d.shift = shift;
+        }
+        ctx.set_cursor_icon(if dest.is_none() {
+            CursorIcon::NoDrop
+        } else if shift {
+            CursorIcon::Move
+        } else {
+            CursorIcon::Copy
+        });
+        ctx.request_repaint();
+    }
+
+    /// Fajlovi spušteni iz drugih programa (Dolphin, Explorer…): kopiraju se u panel ispod miša.
+    fn handle_external_drop(&mut self, pal: &Palette) {
+        let ctx = self.ctx.clone();
+        let (hovering, dropped, pos) = ctx.input(|i| {
+            (
+                !i.raw.hovered_files.is_empty(),
+                i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<PathBuf>>(),
+                i.pointer.hover_pos(),
+            )
+        });
+        let target = pos
+            .and_then(|p| self.panes.iter().position(|pn| pn.frame_rect.contains(p)))
+            .unwrap_or(self.active);
+        if hovering {
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("ext-drop")))
+                .rect_stroke(self.panes[target].frame_rect.shrink(1.0), 10.0, Stroke::new(2.5, pal.accent), egui::StrokeKind::Inside);
+        }
+        if dropped.is_empty() {
+            return;
+        }
+        if !self.panes[target].is_fs() {
+            self.message(t("Nalepi"), t("Nalepiti se može samo u običan folder."), None);
+            return;
+        }
+        self.active = target;
+        self.dialog = Dialog::CopyMove { mv: false, sources: dropped, dest: self.panes[target].path.display().to_string(), focus: true };
     }
 
     /// Lokaciju panela `from` otvara i u drugom panelu.
@@ -2209,6 +2345,21 @@ impl eframe::App for App {
                     }
                 }
                 PaneOut::SendToOther => self.send_to_other(k),
+                PaneOut::DragStart => {
+                    let p = &self.panes[k];
+                    let ents = p.target_entries();
+                    let first = ents.first().map(|e| e.name.clone()).unwrap_or_default();
+                    let count = ents.len();
+                    let src = if let Some((file, items, base, total)) = p.archive_targets() {
+                        Some(ClipSrc::Archive { file, items, base, total })
+                    } else {
+                        let t = p.targets();
+                        (!t.is_empty()).then_some(ClipSrc::Files(t))
+                    };
+                    if let Some(src) = src {
+                        self.drag = Some(Drag { from: k, src, count, first, shift: false });
+                    }
+                }
                 PaneOut::Back => self.panes[k].go_back(self.show_hidden),
                 PaneOut::Forward => self.panes[k].go_forward(self.show_hidden),
                 PaneOut::RemoveBookmark(i) => {
@@ -2225,6 +2376,8 @@ impl eframe::App for App {
             self.exec(c);
         }
 
+        self.handle_drag(&pal);
+        self.handle_external_drop(&pal);
         self.dialogs();
         self.search_ui();
         self.save_state();
