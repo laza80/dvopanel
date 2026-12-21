@@ -34,6 +34,7 @@ enum Dialog {
     SudoPass { job: Job, pw: String, error: Option<String>, focus: bool },
     Message { title: String, text: String, retry_root: Option<Job> },
     Update { version: String },
+    Settings,
 }
 
 enum Act {
@@ -97,6 +98,10 @@ pub struct App {
     saved_state: String,
     updater: Updater,
     update_checked: u64,
+    zoom: f32,
+    font: Option<PathBuf>,
+    font_list: Option<Vec<(String, PathBuf)>>,
+    last_zoom: Option<Instant>,
 }
 
 fn state_file() -> PathBuf {
@@ -111,6 +116,8 @@ impl App {
         let home = util::home();
         let (mut left, mut right, mut hidden, mut dark) = (home.clone(), home.clone(), false, true);
         let mut xmas = false;
+        let mut zoom = 1.0f32;
+        let mut font: Option<PathBuf> = None;
         let mut lang = crate::i18n::Lang::En;
         let mut bookmarks = Vec::new();
         let mut update_checked = 0u64;
@@ -123,6 +130,8 @@ impl App {
                         "hidden" => hidden = v == "1",
                         "dark" => dark = v == "1",
                         "xmas" => xmas = v == "1",
+                        "zoom" => zoom = v.parse().unwrap_or(1.0f32).clamp(0.7, 2.5),
+                        "font" if !v.is_empty() => font = Some(PathBuf::from(v)),
                         "lang" => lang = if v == "sr" { crate::i18n::Lang::Sr } else { crate::i18n::Lang::En },
                         "bookmark" => bookmarks.push(PathBuf::from(v)),
                         "update_checked" => update_checked = v.parse().unwrap_or(0),
@@ -131,7 +140,9 @@ impl App {
                 }
             }
         }
-        theme::load_fonts(&cc.egui_ctx);
+        theme::load_fonts(&cc.egui_ctx, font.as_deref());
+        // Ctrl +/−/0 menjaju veličinu liste u panelima, ne celog prozora
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         crate::i18n::set_lang(lang);
         theme::apply(&cc.egui_ctx, dark, xmas);
         let updater = Updater::new();
@@ -161,6 +172,10 @@ impl App {
             saved_state: String::new(),
             updater,
             update_checked,
+            zoom,
+            font,
+            font_list: None,
+            last_zoom: None,
         }
     }
 
@@ -177,6 +192,11 @@ impl App {
             s.push_str(&format!("bookmark={}\n", b.display()));
         }
         s.push_str(&format!("update_checked={}\n", self.update_checked));
+        s.push_str(&format!(
+            "zoom={:.2}\nfont={}\n",
+            self.zoom,
+            self.font.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        ));
         s.push_str(&format!("xmas={}\nlang={}\n", self.xmas as u8, if crate::i18n::lang() == crate::i18n::Lang::Sr { "sr" } else { "en" }));
         if s != self.saved_state {
             let f = state_file();
@@ -356,6 +376,18 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Lokaciju panela `from` otvara i u drugom panelu.
+    fn send_to_other(&mut self, from: usize) {
+        let (path, loc) = self.panes[from].location_clone();
+        let sh = self.show_hidden;
+        self.panes[1 - from].set_location(path, loc, sh);
+    }
+
+    fn set_zoom(&mut self, z: f32) {
+        self.zoom = (z * 20.0).round() / 20.0;
+        self.zoom = self.zoom.clamp(0.7, 2.5);
     }
 
     fn clip_copy(&mut self, cut: bool) {
@@ -783,6 +815,21 @@ impl App {
                 }
             }
         }
+        if k(Modifiers::ALT, Key::ArrowRight) {
+            self.send_to_other(0);
+        }
+        if k(Modifiers::ALT, Key::ArrowLeft) {
+            self.send_to_other(1);
+        }
+        if k(Modifiers::CTRL, Key::Plus) || k(Modifiers::CTRL, Key::Equals) {
+            self.set_zoom(self.zoom * 1.1);
+        }
+        if k(Modifiers::CTRL, Key::Minus) {
+            self.set_zoom(self.zoom / 1.1);
+        }
+        if k(Modifiers::CTRL, Key::Num0) {
+            self.set_zoom(1.0);
+        }
         if k(Modifiers::CTRL, Key::K) {
             self.exec(Cmd::Compare);
         }
@@ -1172,6 +1219,17 @@ impl App {
                 act
             }
 
+            Dialog::Settings => {
+                let mut act = Act::Keep;
+                let pal2 = pal;
+                modal("settings", &pal).show(&ctx, |ui| {
+                    if self.settings_ui(ui, &pal2) || esc {
+                        act = Act::Close;
+                    }
+                });
+                act
+            }
+
             Dialog::Message { title, text, retry_root } => {
                 let mut act = Act::Keep;
                 modal("msg", &pal).show(&ctx, |ui| {
@@ -1400,8 +1458,11 @@ impl App {
         }
         ui.horizontal_centered(|ui| {
             ui.add_space(4.0);
-            let (r, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+            let (r, lr) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
             paint_logo(ui.painter(), r, pal);
+            if lr.on_hover_text(t("O programu")).clicked() {
+                self.dialog = Dialog::Settings;
+            }
             ui.add_space(4.0);
             ui.label(RichText::new("Dvopanel").strong().color(pal.text));
             let p = &self.panes[self.active];
@@ -1420,6 +1481,14 @@ impl App {
                 }
                 if win_button(ui, 0, pal).clicked() {
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                ui.add_space(6.0);
+                if ui
+                    .add(Button::new(RichText::new("⚙").size(16.0).color(pal.weak)).frame(false).min_size(egui::vec2(28.0, 26.0)))
+                    .on_hover_text(t("Podešavanja i O programu"))
+                    .clicked()
+                {
+                    self.dialog = Dialog::Settings;
                 }
                 ui.add_space(12.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -1528,7 +1597,7 @@ impl App {
     fn fkey_bar(&mut self, ui: &mut Ui, pal: &Palette) -> Option<Cmd> {
         let mut cmd = None;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
             let groups: [&[(&str, &str, Cmd)]; 2] = [
                 &[
                     ("F2", t("Preimenuj"), Cmd::Rename),
@@ -1547,13 +1616,10 @@ impl App {
             ];
             for (gi, g) in groups.iter().enumerate() {
                 if gi > 0 {
-                    ui.add_space(10.0);
+                    ui.add_space(6.0);
                 }
                 for (key, label, c) in g.iter() {
-                    let mut job = egui::text::LayoutJob::default();
-                    job.append(key, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: pal.accent, valign: Align::Center, ..Default::default() });
-                    job.append(label, 7.0, egui::TextFormat { font_id: egui::FontId::proportional(14.0), color: pal.text, valign: Align::Center, ..Default::default() });
-                    if ui.add(Button::new(job).min_size(egui::vec2(0.0, 30.0))).clicked() {
+                    if icon_button(ui, *c, label, key, pal).clicked() {
                         cmd = Some(*c);
                     }
                 }
@@ -1561,6 +1627,174 @@ impl App {
         });
         cmd
     }
+
+    fn settings_ui(&mut self, ui: &mut Ui, pal: &Palette) -> bool {
+        let ctx = self.ctx.clone();
+        let mut close = false;
+        ui.set_width(600.0);
+        ui.heading(t("Podešavanja"));
+        ui.add_space(8.0);
+        egui::Grid::new("settings").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
+            ui.label(RichText::new(t("Jezik")).color(pal.weak));
+            ui.horizontal(|ui| {
+                let mut l = crate::i18n::lang();
+                ui.selectable_value(&mut l, crate::i18n::Lang::En, "English");
+                ui.selectable_value(&mut l, crate::i18n::Lang::Sr, "Srpski");
+                if l != crate::i18n::lang() {
+                    crate::i18n::set_lang(l);
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new(t("Tema")).color(pal.weak));
+            ui.horizontal(|ui| {
+                let (d, x) = (self.dark, self.xmas);
+                ui.selectable_value(&mut self.dark, true, t("Tamna"));
+                ui.selectable_value(&mut self.dark, false, t("Svetla"));
+                ui.add_space(8.0);
+                ui.checkbox(&mut self.xmas, t("Božićna"));
+                if (d, x) != (self.dark, self.xmas) {
+                    theme::apply(&ctx, self.dark, self.xmas);
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new(t("Font")).color(pal.weak));
+            ui.horizontal(|ui| {
+                let list = self.font_list.get_or_insert_with(theme::system_fonts);
+                let current = self
+                    .font
+                    .as_ref()
+                    .and_then(|f| list.iter().find(|(_, p)| p == f).map(|(n, _)| n.clone()))
+                    .unwrap_or_else(|| t("Podrazumevani (Noto Sans)").to_string());
+                let mut chosen: Option<Option<PathBuf>> = None;
+                egui::ComboBox::from_id_salt("font")
+                    .selected_text(current)
+                    .width(300.0)
+                    .height(360.0)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(self.font.is_none(), t("Podrazumevani (Noto Sans)")).clicked() {
+                            chosen = Some(None);
+                        }
+                        for (name, path) in list.iter() {
+                            if ui.selectable_label(self.font.as_ref() == Some(path), name).clicked() {
+                                chosen = Some(Some(path.clone()));
+                            }
+                        }
+                    });
+                if let Some(c) = chosen {
+                    if theme::load_fonts(&ctx, c.as_deref()) {
+                        self.font = c;
+                    } else {
+                        theme::load_fonts(&ctx, self.font.as_deref());
+                    }
+                }
+            });
+            ui.end_row();
+
+            ui.label(RichText::new(t("Veličina liste")).color(pal.weak));
+            ui.horizontal(|ui| {
+                let mut pct = (self.zoom * 100.0).round();
+                if ui.add(egui::Slider::new(&mut pct, 70.0..=250.0).step_by(5.0).suffix(" %")).changed() {
+                    self.set_zoom(pct / 100.0);
+                }
+                if ui.button("100 %").clicked() {
+                    self.set_zoom(1.0);
+                }
+            });
+            ui.end_row();
+            ui.label("");
+            ui.label(RichText::new(t("Ctrl + točkić miša iznad liste, ili Ctrl + / Ctrl − / Ctrl 0")).small().color(pal.weak));
+            ui.end_row();
+        });
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.add_space(6.0);
+        // ---------- O programu
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
+            paint_logo(ui.painter(), r, pal);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Dvopanel").size(20.0).strong());
+                ui.label(tr!("Verzija {}", update::VERSION));
+                let commit = env!("DVOPANEL_COMMIT");
+                let build = if commit.is_empty() {
+                    tr!("Build: {}", env!("DVOPANEL_BUILD_DATE"))
+                } else {
+                    tr!("Build: {}  ·  commit {}", env!("DVOPANEL_BUILD_DATE"), commit)
+                };
+                ui.label(RichText::new(build).small().color(pal.weak));
+                ui.hyperlink_to(format!("github.com/{}", update::REPO), format!("https://github.com/{}", update::REPO));
+                ui.label(RichText::new(t("Licenca: Unlicense (javno vlasništvo)")).small().color(pal.weak));
+            });
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            match self.updater.state() {
+                update::State::Checking => {
+                    ui.spinner();
+                    ui.label(t("Proveravam…"));
+                }
+                update::State::UpToDate => {
+                    ui.label(RichText::new(t("Imaš najnoviju verziju.")).color(pal.exec));
+                }
+                update::State::Available(v) => {
+                    if ui.add(Button::new(RichText::new(tr!("⬆ Nova verzija {}", v)).color(egui::Color32::WHITE)).fill(pal.accent)).clicked() {
+                        self.updater.download(v, ctx.clone());
+                    }
+                }
+                update::State::Downloading(_) => {
+                    ui.spinner();
+                    ui.label(t("preuzimam novu verziju…"));
+                }
+                update::State::Ready(v) => {
+                    ui.label(RichText::new(tr!("Verzija {} je instalirana — restartuj program.", v)).color(pal.exec));
+                }
+                _ => {
+                    if update::install_path().is_none() {
+                        ui.label(RichText::new(t("Razvojna verzija — automatsko ažuriranje je isključeno.")).small().color(pal.weak));
+                    } else if ui.button(t("Proveri ažuriranja")).clicked() {
+                        self.updater.check(ctx.clone());
+                    }
+                }
+            }
+        });
+        ui.add_space(10.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add(Button::new(t("Zatvori")).min_size(egui::vec2(90.0, 28.0))).clicked() {
+                close = true;
+            }
+        });
+        close
+    }
+}
+
+/// Dugme donje trake: ikonica, naziv i taster.
+fn icon_button(ui: &mut Ui, cmd: Cmd, label: &str, key: &str, pal: &Palette) -> egui::Response {
+    let fl = egui::FontId::proportional(13.5);
+    let fk = egui::FontId::proportional(10.5);
+    let gl = ui.painter().layout_no_wrap(label.to_string(), fl, pal.text);
+    let gk = ui.painter().layout_no_wrap(key.to_string(), fk, pal.weak);
+    let icon = 16.0;
+    let w = 7.0 + icon + 5.0 + gl.size().x + 4.0 + gk.size().x + 7.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click());
+    let p = ui.painter();
+    let fill = if resp.is_pointer_button_down_on() {
+        pal.accent.gamma_multiply(0.35)
+    } else if resp.hovered() {
+        pal.button_hover
+    } else {
+        pal.button
+    };
+    p.rect_filled(rect, 6.0, fill);
+    let ir = Rect::from_min_size(rect.left_center() + egui::vec2(7.0, -icon / 2.0), egui::vec2(icon, icon));
+    crate::icons::paint(p, ir, cmd, pal.accent);
+    let x = ir.right() + 5.0;
+    p.galley(egui::pos2(x, rect.center().y - gl.size().y / 2.0), gl.clone(), pal.text);
+    p.galley(egui::pos2(x + gl.size().x + 4.0, rect.center().y - gk.size().y / 2.0 + 1.0), gk, pal.weak);
+    resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 fn url_decode(s: &str) -> String {
@@ -1707,6 +1941,31 @@ impl eframe::App for App {
 
         let pal = palette(self.dark, self.xmas);
         let mut cmds: Vec<Cmd> = Vec::new();
+        // Ctrl + točkić iznad liste: tačno jedan korak po pomeraju (samo u prvom prolazu frejma)
+        if self.ctx.current_pass_index() == 0 {
+            let (steps, pos): (i32, Option<egui::Pos2>) = self.ctx.input(|i| {
+                let st = i
+                    .events
+                    .iter()
+                    .filter_map(|e| match e {
+                        Event::MouseWheel { delta, modifiers, .. } if modifiers.ctrl || modifiers.command => {
+                            Some(delta.y.signum() as i32)
+                        }
+                        _ => None,
+                    })
+                    .sum();
+                (st, i.pointer.hover_pos())
+            });
+            // neki sistemi šalju dva događaja po pomeraju točkića: najviše jedan korak na 60 ms
+            let ready = self.last_zoom.is_none_or(|t0| t0.elapsed().as_millis() >= 60);
+            if steps != 0 && ready && pos.is_some_and(|p| self.panes.iter().any(|pn| pn.list_rect.contains(p))) {
+                self.set_zoom(self.zoom * 1.1f32.powi(steps.signum()));
+                self.last_zoom = Some(Instant::now());
+            }
+        }
+        for p in &mut self.panes {
+            p.zoom = self.zoom;
+        }
 
         self.handle_resize();
 
@@ -1777,6 +2036,7 @@ impl eframe::App for App {
                         self.bookmarks.push(p);
                     }
                 }
+                PaneOut::SendToOther => self.send_to_other(k),
                 PaneOut::RemoveBookmark(i) => {
                     if i < self.bookmarks.len() {
                         self.bookmarks.remove(i);

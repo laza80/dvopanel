@@ -197,28 +197,61 @@ pub fn paint_xmas(p: &egui::Painter, rect: egui::Rect, time: f64, dark: bool) {
     }
 }
 
-/// Ako postoji KDE-ov podrazumevani font (Noto Sans), koristi njega.
-pub fn load_fonts(ctx: &egui::Context) {
-    let candidates = [
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ];
+const DEFAULT_FONTS: [&str; 5] = [
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
+
+/// Postavlja font interfejsa. `custom` = putanja do .ttf/.otf; ako ne može da se učita,
+/// koristi se KDE-ov podrazumevani (Noto Sans). Vraća false ako izabrani font nije učitan.
+pub fn load_fonts(ctx: &egui::Context, custom: Option<&std::path::Path>) -> bool {
     let mut fonts = FontDefinitions::default();
-    for c in candidates {
-        if let Ok(bytes) = std::fs::read(c) {
-            fonts
-                .font_data
-                .insert("system".into(), Arc::new(FontData::from_owned(bytes)));
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "system".into());
-            break;
-        }
+    let mut ok = true;
+    let mut bytes = custom.and_then(|p| std::fs::read(p).ok());
+    if custom.is_some() && bytes.is_none() {
+        ok = false;
+    }
+    if bytes.is_none() {
+        bytes = DEFAULT_FONTS.iter().find_map(|c| std::fs::read(c).ok());
+    }
+    if let Some(b) = bytes {
+        fonts.font_data.insert("system".into(), Arc::new(FontData::from_owned(b)));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
+        // podrazumevani egui fontovi ostaju kao rezerva (emoji, simboli)
     }
     ctx.set_fonts(fonts);
+    ok
+}
+
+/// Fontovi instalirani na sistemu (porodica, fajl regularnog stila), preko fc-list.
+pub fn system_fonts() -> Vec<(String, std::path::PathBuf)> {
+    let out = std::process::Command::new("fc-list")
+        .args(["--format", "%{family[0]}|%{style[0]}|%{file}\n"])
+        .output();
+    let Ok(out) = out else { return vec![] };
+    let mut best: std::collections::BTreeMap<String, (u8, std::path::PathBuf)> = Default::default();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut it = line.splitn(3, '|');
+        let (Some(fam), Some(style), Some(file)) = (it.next(), it.next(), it.next()) else { continue };
+        let low = file.to_lowercase();
+        if !(low.ends_with(".ttf") || low.ends_with(".otf")) || fam.trim().is_empty() {
+            continue;
+        }
+        let st = style.to_lowercase();
+        let score = if st == "regular" || st == "book" || st == "normal" || st == "roman" {
+            0
+        } else if !st.contains("bold") && !st.contains("italic") && !st.contains("oblique") && !st.contains("light") && !st.contains("thin") {
+            1
+        } else {
+            9
+        };
+        let e = best.entry(fam.to_string()).or_insert((u8::MAX, Default::default()));
+        if score < e.0 {
+            *e = (score, std::path::PathBuf::from(file));
+        }
+    }
+    best.into_iter().filter(|(_, (s, _))| *s < 9).map(|(f, (_, p))| (f, p)).collect()
 }

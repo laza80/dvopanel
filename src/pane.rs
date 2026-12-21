@@ -47,6 +47,8 @@ pub enum PaneOut {
     Rename(PathBuf, String),
     AddBookmark(PathBuf),
     RemoveBookmark(usize),
+    /// Otvori trenutnu lokaciju i u drugom panelu.
+    SendToOther,
 }
 
 pub enum Loc {
@@ -116,7 +118,12 @@ pub struct Pane {
     last_check: Instant,
     pub editing_path: bool,
     path_text: String,
-    focus_path: bool,
+    focus_path: u8,
+    copied_at: Option<Instant>,
+    /// Uvećanje redova u listi (Ctrl + točkić).
+    pub zoom: f32,
+    /// Gde je lista bila u poslednjem frejmu (za Ctrl + točkić).
+    pub list_rect: Rect,
     scroll_offset: f32,
     view_h: f32,
     reveal: bool,
@@ -148,7 +155,10 @@ impl Pane {
             last_check: Instant::now(),
             editing_path: false,
             path_text: String::new(),
-            focus_path: false,
+            focus_path: 0,
+            copied_at: None,
+            zoom: 1.0,
+            list_rect: Rect::NOTHING,
             scroll_offset: 0.0,
             view_h: 400.0,
             reveal: true,
@@ -536,8 +546,36 @@ impl Pane {
         }
     }
 
+    pub fn row_h(&self) -> f32 {
+        (ROW_H * self.zoom).round()
+    }
+
     pub fn page(&self) -> isize {
-        ((self.view_h / ROW_H) as isize - 1).max(1)
+        ((self.view_h / self.row_h()) as isize - 1).max(1)
+    }
+
+    /// Lokacija za drugi panel (arhiva se otvara isto, rezultati pretrage kao folder).
+    pub fn location_clone(&self) -> (PathBuf, Option<Loc>) {
+        match &self.loc {
+            Loc::Archive { file, inner, list } => (
+                self.path.clone(),
+                Some(Loc::Archive { file: file.clone(), inner: inner.clone(), list: list.clone() }),
+            ),
+            _ => (self.path.clone(), None),
+        }
+    }
+
+    pub fn set_location(&mut self, path: PathBuf, loc: Option<Loc>, show_hidden: bool) {
+        match loc {
+            Some(l) => {
+                self.loading = None;
+                self.path = path;
+                self.loc = l;
+                self.reset_view();
+                self.load(show_hidden, Some("..".into()));
+            }
+            None => self.navigate(path, show_hidden, None),
+        }
     }
 
     fn toggle(&mut self, i: usize) {
@@ -591,8 +629,17 @@ impl Pane {
 
     pub fn start_path_edit(&mut self) {
         self.editing_path = true;
-        self.focus_path = true;
-        self.path_text = self.path.display().to_string();
+        self.focus_path = 3;
+        self.path_text = self.location_text();
+    }
+
+    /// Puna putanja trenutne lokacije kao tekst (u arhivi: arhiva/unutrašnja/putanja).
+    pub fn location_text(&self) -> String {
+        match &self.loc {
+            Loc::Archive { file, inner, .. } if !inner.is_empty() => file.join(inner).display().to_string(),
+            Loc::Archive { file, .. } => file.display().to_string(),
+            _ => self.path.display().to_string(),
+        }
     }
 
     pub fn open_filter(&mut self, initial: &str) {
@@ -688,13 +735,24 @@ impl Pane {
             // ---------- putanja
             ui.horizontal(|ui| {
                 if self.editing_path {
-                    let r = ui.add(TextEdit::singleline(&mut self.path_text).desired_width(f32::INFINITY));
-                    if self.focus_path {
-                        r.request_focus();
-                        self.focus_path = false;
+                    let pid = Id::unique(("path", id));
+                    if self.focus_path > 0 {
+                        // ceo tekst izabran, spreman za Ctrl+C ili kucanje nove putanje
+                        let mut st = TextEdit::load_state(ui.ctx(), pid).unwrap_or_default();
+                        let n = self.path_text.chars().count();
+                        st.cursor.set_char_range(Some(CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(n),
+                        )));
+                        st.store(ui.ctx(), pid);
                     }
-                    if r.lost_focus() {
-                        if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    let r = ui.add(TextEdit::singleline(&mut self.path_text).id(pid).desired_width(f32::INFINITY));
+                    if self.focus_path > 0 {
+                        r.request_focus();
+                        self.focus_path -= 1;
+                        ui.ctx().request_repaint();
+                    } else if r.lost_focus() {
+                        if ui.input(|i| i.key_pressed(Key::Enter)) && self.path_text.trim() != self.location_text() {
                             nav = Some(crate::util::expand(&self.path_text));
                         }
                         self.editing_path = false;
@@ -737,7 +795,9 @@ impl Pane {
                     let last = i + 1 == total;
                     let is_arc = self.is_archive() && i + 1 == comps.len();
                     if crumb(ui, label, last, if is_arc { pal.sel_text } else { pal.weak }) {
-                        if is_arc {
+                        if last {
+                            self.start_path_edit();
+                        } else if is_arc {
                             nav_inner = Some(String::new());
                         } else {
                             nav = Some(acc.clone());
@@ -755,19 +815,53 @@ impl Pane {
                     ia.push_str(part);
                     let last = comps.len() + k + 1 == total;
                     if crumb(ui, part.clone(), last, pal.weak) {
-                        nav_inner = Some(ia.clone());
+                        if last {
+                            self.start_path_edit();
+                        } else {
+                            nav_inner = Some(ia.clone());
+                        }
                     }
                     if !last {
                         ui.label(RichText::new(" › ").color(pal.weak));
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let (arrow, tip) = if id == "left" {
+                        ("⮞", t("Otvori ovu lokaciju i u desnom panelu (Alt+→)"))
+                    } else {
+                        ("⮜", t("Otvori ovu lokaciju i u levom panelu (Alt+←)"))
+                    };
+                    if ui.add(Button::new(RichText::new(arrow).color(pal.weak)).frame(false)).on_hover_text(tip).clicked() {
+                        out.push(PaneOut::Activate);
+                        out.push(PaneOut::SendToOther);
+                    }
+                    let copied = self.copied_at.is_some_and(|t0| t0.elapsed().as_millis() < 1500);
+                    let (icon, col) = if copied { ("✔", pal.exec) } else { ("⧉", pal.weak) };
+                    if ui
+                        .add(Button::new(RichText::new(icon).color(col)).frame(false))
+                        .on_hover_text(if copied { t("Kopirano") } else { t("Kopiraj putanju") })
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(self.location_text());
+                        self.copied_at = Some(Instant::now());
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(1600));
+                    }
                     if ui
                         .add(Button::new(RichText::new("✏").color(pal.weak)).frame(false))
                         .on_hover_text(t("Upiši putanju (Ctrl+L)"))
                         .clicked()
                     {
                         self.start_path_edit();
+                    }
+                    // prazan prostor desno od putanje: klik = izbor cele putanje
+                    let rest = ui.available_size();
+                    if rest.x > 4.0 {
+                        let r = ui.allocate_response(egui::vec2(rest.x, 20.0), Sense::click());
+                        if r.clicked() {
+                            self.start_path_edit();
+                        }
+                        r.on_hover_cursor(egui::CursorIcon::Text);
                     }
                 });
             });
@@ -826,16 +920,23 @@ impl Pane {
 
             // ---------- zaglavlje kolona
             let w = ui.available_width();
-            let date_w = 140.0;
-            let size_w = 90.0;
-            let ext_w = 64.0;
+            let z = self.zoom;
+            let row_h = self.row_h();
+            // kolone rastu sa uvećanjem, ali ime uvek dobija bar ~45% širine
+            let (mut date_w, mut size_w, mut ext_w) = (140.0 * z, 90.0 * z, 64.0 * z);
+            let fixed = date_w + size_w + ext_w;
+            let cs = if fixed > w * 0.55 { w * 0.55 / fixed } else { 1.0 };
+            date_w *= cs;
+            size_w *= cs;
+            ext_w *= cs;
+            let zc = z * cs; // veličina teksta u kolonama
             let name_w = (w - date_w - size_w - ext_w).max(80.0);
-            let (hrect, hresp) = ui.allocate_exact_size(egui::vec2(w, 22.0), Sense::click());
+            let (hrect, hresp) = ui.allocate_exact_size(egui::vec2(w, (22.0 * z).max(20.0)), Sense::click());
             {
                 let painter = ui.painter();
                 let arrow = |k: SortKey| if self.sort == k { if self.asc { " ▲" } else { " ▼" } } else { "" };
-                let f = FontId::proportional(12.5);
-                painter.text(hrect.left_center() + egui::vec2(30.0, 0.0), Align2::LEFT_CENTER, tr!("Ime{}", arrow(SortKey::Name)), f.clone(), pal.weak);
+                let f = FontId::proportional(12.5 * zc.sqrt().max(0.9));
+                painter.text(hrect.left_center() + egui::vec2(30.0 * z, 0.0), Align2::LEFT_CENTER, tr!("Ime{}", arrow(SortKey::Name)), f.clone(), pal.weak);
                 painter.text(egui::pos2(hrect.left() + name_w, hrect.center().y), Align2::LEFT_CENTER, tr!("Ekst{}", arrow(SortKey::Ext)), f.clone(), pal.weak);
                 painter.text(egui::pos2(hrect.left() + name_w + ext_w + size_w - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Veličina{}", arrow(SortKey::Size)), f.clone(), pal.weak);
                 painter.text(egui::pos2(hrect.right() - 8.0, hrect.center().y), Align2::RIGHT_CENTER, tr!("Izmenjeno{}", arrow(SortKey::Date)), f, pal.weak);
@@ -867,15 +968,15 @@ impl Pane {
 
             // ---------- lista
             let footer_h = 26.0;
-            let list_h = (ui.available_height() - footer_h).max(ROW_H * 2.0);
+            let list_h = (ui.available_height() - footer_h).max(row_h * 2.0);
             let mut sa = ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).max_height(list_h);
             if self.reveal {
-                let top = self.cursor as f32 * ROW_H;
+                let top = self.cursor as f32 * row_h;
                 let mut off = self.scroll_offset;
                 if top < off {
                     off = top;
-                } else if top + ROW_H > off + self.view_h {
-                    off = top + ROW_H - self.view_h;
+                } else if top + row_h > off + self.view_h {
+                    off = top + row_h - self.view_h;
                 }
                 sa = sa.vertical_scroll_offset(off.max(0.0));
                 self.reveal = false;
@@ -891,10 +992,10 @@ impl Pane {
             let so = ui
                 .scope(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    sa.show_rows(ui, ROW_H, n, |ui, range| {
+                    sa.show_rows(ui, row_h, n, |ui, range| {
                         for i in range {
                             let e = &self.entries[i];
-                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), Sense::click());
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
                             if pointer.is_some_and(|p| rect.contains(p)) && ui.clip_rect().contains(pointer.unwrap()) {
                                 hovered_row = Some(i);
                             }
@@ -925,18 +1026,18 @@ impl Pane {
                             }
                             let name_rect = Rect::from_min_max(rect.min, egui::pos2(rect.left() + name_w - 6.0, rect.bottom()));
                             let np = painter.with_clip_rect(name_rect.intersect(painter.clip_rect()));
-                            let c = rect.left_center() + egui::vec2(17.0, 0.0);
+                            let c = rect.left_center() + egui::vec2(17.0 * z, 0.0);
                             if e.parent_link {
                             } else if e.is_dir {
-                                let body = Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(15.0, 10.0));
-                                let tab = Rect::from_min_size(body.left_top() - egui::vec2(0.0, 2.5), egui::vec2(6.0, 3.5));
-                                np.rect_filled(tab, 1.5, col.gamma_multiply(0.7));
-                                np.rect_filled(body, 2.0, col.gamma_multiply(0.7));
+                                let body = Rect::from_center_size(c + egui::vec2(0.0, z), egui::vec2(15.0, 10.0) * z);
+                                let tab = Rect::from_min_size(body.left_top() - egui::vec2(0.0, 2.5 * z), egui::vec2(6.0, 3.5) * z);
+                                np.rect_filled(tab, 1.5 * z, col.gamma_multiply(0.7));
+                                np.rect_filled(body, 2.0 * z, col.gamma_multiply(0.7));
                             } else {
-                                let body = Rect::from_center_size(c, egui::vec2(10.0, 13.0));
-                                np.rect_stroke(body, 2.0, Stroke::new(1.2, col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                                let body = Rect::from_center_size(c, egui::vec2(10.0, 13.0) * z);
+                                np.rect_stroke(body, 2.0 * z, Stroke::new(1.2 * z.sqrt(), col.gamma_multiply(0.6)), egui::StrokeKind::Inside);
                                 if e.arc.is_none() && archive::kind_of(&e.path).is_some() {
-                                    np.hline(body.x_range().shrink(2.5), body.center().y, Stroke::new(2.0, col.gamma_multiply(0.7)));
+                                    np.hline(body.x_range().shrink(2.5 * z), body.center().y, Stroke::new(2.0 * z, col.gamma_multiply(0.7)));
                                 }
                             }
 
@@ -945,7 +1046,7 @@ impl Pane {
                                 let r = rename.as_mut().unwrap();
                                 let tid = Id::unique(("rename", id));
                                 let edit_rect = Rect::from_min_max(
-                                    rect.left_top() + egui::vec2(26.0, 1.0),
+                                    rect.left_top() + egui::vec2(26.0 * z, 1.0),
                                     egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0),
                                 );
                                 let f2 = ui.input(|i| i.key_pressed(Key::F2));
@@ -964,7 +1065,7 @@ impl Pane {
                                 }
                                 let resp = ui.put(
                                     edit_rect,
-                                    TextEdit::singleline(&mut r.text).id(tid).margin(Margin::symmetric(4, 2)),
+                                    TextEdit::singleline(&mut r.text).id(tid).margin(Margin::symmetric(4, 2)).font(FontId::proportional(14.0 * z)),
                                 );
                                 if r.init > 0 {
                                     // izbor se postavlja nekoliko frejmova, dok polje ne dobije fokus
@@ -978,7 +1079,7 @@ impl Pane {
                             } else {
                                 let (base, ext) = split_ext(e);
                                 let name = if e.is_link && !e.parent_link { format!("{base}  →") } else { base.to_string() };
-                                np.text(rect.left_center() + egui::vec2(30.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0), col);
+                                np.text(rect.left_center() + egui::vec2(30.0 * z, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(14.0 * z), col);
                                 if !ext.is_empty() {
                                     let er = Rect::from_min_max(
                                         egui::pos2(rect.left() + name_w, rect.top()),
@@ -988,7 +1089,7 @@ impl Pane {
                                         egui::pos2(er.left(), rect.center().y),
                                         Align2::LEFT_CENTER,
                                         ext,
-                                        FontId::proportional(13.0),
+                                        FontId::proportional(13.0 * zc),
                                         if is_sel { pal.sel_text } else { col.gamma_multiply(0.8) },
                                     );
                                 }
@@ -997,12 +1098,12 @@ impl Pane {
                                         egui::pos2(rect.left() + name_w + ext_w + size_w - 8.0, rect.center().y),
                                         Align2::RIGHT_CENTER,
                                         human_size(e.size),
-                                        FontId::proportional(13.0),
+                                        FontId::proportional(13.0 * zc),
                                         if is_sel { pal.sel_text } else { pal.weak },
                                     );
                                 }
                                 if let Some(t) = e.modified {
-                                    painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, format_time(t), FontId::proportional(13.0), pal.weak);
+                                    painter.text(egui::pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, format_time(t), FontId::proportional(13.0 * zc), pal.weak);
                                 }
                             }
 
@@ -1019,6 +1120,7 @@ impl Pane {
                 .inner;
             list_rect = so.inner_rect;
             self.scroll_offset = so.state.clamped_offset().y;
+            self.list_rect = list_rect;
             self.view_h = so.inner_rect.height();
             self.rename = rename;
             if let Some(done) = rename_done {

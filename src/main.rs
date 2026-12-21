@@ -4,6 +4,7 @@ mod app;
 mod archive;
 mod diff;
 mod drives;
+mod icons;
 mod ops;
 mod pane;
 mod search;

@@ -9,6 +9,16 @@ Dvopanelni fajl menadžer za Linux (Kubuntu), napisan u Rustu (egui).
 U naslovnoj traci: **EN/SR** menja jezik (podrazumevano engleski), **☀/🌙** svetlu i tamnu temu,
 a **❄** uključuje diskretnu božićnu varijantu obe teme. Izbor se pamti.
 
+## Podešavanja i O programu
+
+**⚙** u naslovnoj traci (ili klik na logo) otvara Podešavanja: jezik, tema, **font** (bilo koji font instaliran
+na sistemu) i **veličina liste**. Isti prozor prikazuje verziju, datum builda i proveru ažuriranja.
+
+- **Ctrl + točkić miša** iznad liste (ili Ctrl + / Ctrl − / Ctrl 0) menja veličinu redova, teksta i ikonica u panelima.
+- **Putanja:** klik na ime trenutnog foldera ili na prazan prostor pored putanje izabere celu putanju,
+  spremnu za Ctrl+C (ili upiši novu putanju i Enter). **⧉** kopira putanju jednim klikom.
+- **⮞ / ⮜** (ili **Alt+→ / Alt+←**) otvara lokaciju aktivnog panela i u drugom panelu.
+
 ## Instalacija
 
 Na Kubuntu 24.04 ili novijem (x86_64), jednom komandom, bez sudo:

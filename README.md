@@ -9,6 +9,16 @@ A clean two-panel file manager for Linux (Kubuntu), written in Rust (egui).
 In the title bar: **EN/SR** switches the language (English by default), **☀/🌙** toggles light and dark theme,
 and **❄** turns on a subtle Christmas variant of either theme. Your choice is remembered.
 
+## Settings and About
+
+**⚙** in the title bar (or a click on the logo) opens Settings: language, theme, **font** (any font installed
+on the system) and **list size**. The same window shows the version, build date and an update check.
+
+- **Ctrl + mouse wheel** over a list (or Ctrl + / Ctrl − / Ctrl 0) changes the size of rows, text and icons in the panels.
+- **Path bar:** click on the current folder name or the empty space next to the path and the whole path is selected,
+  ready for Ctrl+C (or type a new path and press Enter). **⧉** copies the path with one click.
+- **⮞ / ⮜** (or **Alt+→ / Alt+←**) opens the active panel's location in the other panel too.
+
 ## Installation
 
 On Kubuntu 24.04 or newer (x86_64), one command, no sudo:
