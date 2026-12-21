@@ -20,7 +20,7 @@ instaliran na sistemu; natpisi i dugmad ostaju u sistemskom fontu) i **veličina
 - **⮞ / ⮜** (ili **Ctrl+Shift+→ / Ctrl+Shift+←**) otvara lokaciju aktivnog panela i u drugom panelu.
 - **← / →** pored putanje (ili **Alt+← / Alt+→**, ili bočni tasteri miša) vraćaju nazad i napred kroz foldere,
   arhive i rezultate pretrage koje je panel posetio.
-- **Providnost** (Podešavanja, 0–100 %, podrazumevano 10 % na Linux-u): pozadina prozora postaje providna.
+- **Providnost** (Podešavanja, 0–20 % u koracima od 1 %, podrazumevano 3 % na Linux-u): pozadina prozora postaje providna.
 - **Zamućenje**: radnu površinu iza prozora zamućuje KDE-ov kompozitor (Wayland i X11). U Podešavanjima se KDE efekat
   zamućenja uključuje i podešava mu se **jačina (1–15)** — to je sistemsko KDE podešavanje i važi za sve prozore sa
   zamućenjem. Na Windows-u se koristi acrylic efekat (fiksna jačina), a providnost je podrazumevano isključena.

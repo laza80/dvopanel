@@ -133,8 +133,10 @@ pub fn state_file() -> PathBuf {
     base.join("dvopanel").join("state")
 }
 
-/// Podrazumevana providnost: 10 % na Linux-u; na Windows-u 0 dok se ne potvrdi da radi.
-pub const DEFAULT_TRANSPARENCY: u8 = if cfg!(windows) { 0 } else { 10 };
+/// Podrazumevana providnost: 3 % na Linux-u; na Windows-u 0 dok se ne potvrdi da radi.
+pub const DEFAULT_TRANSPARENCY: u8 = if cfg!(windows) { 0 } else { 3 };
+/// Najveća providnost (više od toga nije upotrebljivo).
+pub const MAX_TRANSPARENCY: u8 = 20;
 
 /// Providnost iz podešavanja (čita se pre otvaranja prozora).
 pub fn startup_transparency() -> u8 {
@@ -145,7 +147,7 @@ pub fn startup_transparency() -> u8 {
                 .find_map(|l| l.strip_prefix("transparency=").and_then(|v| v.trim().parse::<u8>().ok()))
         })
         .unwrap_or(DEFAULT_TRANSPARENCY)
-        .min(100)
+        .min(MAX_TRANSPARENCY)
 }
 
 impl App {
@@ -168,7 +170,7 @@ impl App {
                         "hidden" => hidden = v == "1",
                         "dark" => dark = v == "1",
                         "xmas" => xmas = v == "1",
-                        "transparency" => transparency = v.parse::<u8>().unwrap_or(DEFAULT_TRANSPARENCY).min(100),
+                        "transparency" => transparency = v.parse::<u8>().unwrap_or(DEFAULT_TRANSPARENCY).min(MAX_TRANSPARENCY),
                         "zoom" => zoom = v.parse().unwrap_or(1.0f32).clamp(0.7, 2.5),
                         "font" if !v.is_empty() => font = Some(PathBuf::from(v)),
                         "lang" => lang = if v == "sr" { crate::i18n::Lang::Sr } else { crate::i18n::Lang::En },
@@ -1903,12 +1905,12 @@ impl App {
 
             ui.label(RichText::new(t("Providnost")).color(pal.weak));
             ui.horizontal(|ui| {
-                let mut v = self.transparency as f32;
-                if ui.add(egui::Slider::new(&mut v, 0.0..=100.0).step_by(5.0).suffix(" %")).changed() {
-                    self.transparency = v as u8;
+                let mut v = self.transparency;
+                if ui.add(egui::Slider::new(&mut v, 0..=MAX_TRANSPARENCY).step_by(1.0).suffix(" %")).changed() {
+                    self.transparency = v;
                 }
-                if ui.button("10 %").clicked() {
-                    self.transparency = 10;
+                if ui.button(format!("{DEFAULT_TRANSPARENCY} %")).clicked() {
+                    self.transparency = DEFAULT_TRANSPARENCY;
                 }
             });
             ui.end_row();
