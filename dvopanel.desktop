@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dvopanel
+GenericName=Fajl menadžer
+Comment=Dvopanelni fajl menadžer
+Exec=dvopanel
+Icon=dvopanel
+Terminal=false
+Categories=System;FileTools;FileManager;Utility;
+StartupWMClass=dvopanel

@@ -1,0 +1,50 @@
+# Kad se pošalje tag vX.Y.Z, GitHub sam kompajlira program i objavljuje ga u Releases.
+# Dvopanel (i install.sh) odatle preuzimaju nove verzije.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Ubuntu 24.04 = isti glibc kao Kubuntu 24.04, pa program radi na 24.04 i novijim
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verzija u Cargo.toml mora da odgovara tagu
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$V" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag je $GITHUB_REF_NAME, a Cargo.toml kaže $V"
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Testovi
+        run: cargo test --release --locked
+
+      - name: Pakovanje
+        run: |
+          mkdir -p dist/dvopanel
+          cp target/release/dvopanel dist/dvopanel-x86_64-linux
+          (cd dist && sha256sum dvopanel-x86_64-linux > dvopanel-x86_64-linux.sha256)
+          cp -r target/release/dvopanel assets install.sh dvopanel.desktop README.md dist/dvopanel/
+          tar czf dist/dvopanel-x86_64-linux.tar.gz -C dist dvopanel
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/dvopanel-x86_64-linux
+            dist/dvopanel-x86_64-linux.sha256
+            dist/dvopanel-x86_64-linux.tar.gz
