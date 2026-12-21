@@ -22,6 +22,8 @@ pub struct Palette {
     pub danger: Color32,
     pub archive: Color32,
     pub title: Color32,
+    /// Puna (neprovidna) boja za dijaloge i menije.
+    pub popup: Color32,
 }
 
 impl Palette {
@@ -64,6 +66,7 @@ pub fn palette(dark: bool, xmas: bool) -> Palette {
             danger: Color32::from_rgb(0xe0, 0x5a, 0x5a),
             archive: Color32::from_rgb(0xc9, 0xa8, 0xff),
             title: Color32::from_rgb(0x12, 0x14, 0x19),
+            popup: Color32::from_rgb(0x1f, 0x23, 0x2b),
         }
     } else {
         Palette {
@@ -86,6 +89,7 @@ pub fn palette(dark: bool, xmas: bool) -> Palette {
             danger: Color32::from_rgb(0xc8, 0x32, 0x32),
             archive: Color32::from_rgb(0x7b, 0x3f, 0xc4),
             title: Color32::from_rgb(0xdc, 0xe0, 0xe7),
+            popup: Color32::from_rgb(0xfb, 0xfc, 0xfd),
         }
     }
 }
@@ -163,6 +167,7 @@ fn xmas_palette(dark: bool) -> Palette {
         p.sel_bg = Color32::from_rgb(0xfb, 0xee, 0xd2);
         p.danger = Color32::from_rgb(0xd9, 0x5a, 0x20);
     }
+    p.popup = p.pane;
     p
 }
 

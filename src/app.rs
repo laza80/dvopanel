@@ -1947,7 +1947,7 @@ fn win_button(ui: &mut Ui, kind: u8, pal: &Palette) -> egui::Response {
 fn modal(id: &str, pal: &Palette) -> Modal {
     Modal::new(Id::unique(id)).frame(
         Frame::new()
-            .fill(pal.pane)
+            .fill(pal.popup)
             .stroke(egui::Stroke::new(1.0, pal.pane_border))
             .corner_radius(12)
             .inner_margin(Margin::same(20)),

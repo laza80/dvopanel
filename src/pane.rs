@@ -1384,7 +1384,7 @@ impl Pane {
             let in_arc = self.is_archive();
             let item_kind = row.and_then(|r| self.entries.get(r)).map(|e| (e.parent_link, e.is_dir, e.arc.is_none() && archive::kind_of(&e.path).is_some()));
             let area = egui::Area::new(Id::unique(("ctxmenu", id))).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |ui| {
-                Frame::menu(ui.style()).fill(pal.pane).stroke(Stroke::new(1.0, pal.pane_border)).corner_radius(8).inner_margin(Margin::same(6)).show(ui, |ui| {
+                Frame::menu(ui.style()).fill(pal.popup).stroke(Stroke::new(1.0, pal.pane_border)).corner_radius(8).inner_margin(Margin::same(6)).show(ui, |ui| {
                     ui.set_min_width(250.0);
                     let mut item = |ui: &mut Ui, label: &str, key: &str, c: Cmd| {
                         if ui.add(Button::new(label).frame(false).shortcut_text(RichText::new(key).color(pal.weak)).min_size(egui::vec2(240.0, 24.0))).clicked() {
@@ -1447,7 +1447,7 @@ impl Pane {
         if self.bm_open {
             let mut close = false;
             let area = egui::Area::new(Id::unique(("bookmarks", id))).order(egui::Order::Foreground).fixed_pos(self.bm_anchor).show(&ctx, |ui| {
-                Frame::menu(ui.style()).fill(pal.pane).stroke(Stroke::new(1.0, pal.pane_border)).corner_radius(8).inner_margin(Margin::same(8)).show(ui, |ui| {
+                Frame::menu(ui.style()).fill(pal.popup).stroke(Stroke::new(1.0, pal.pane_border)).corner_radius(8).inner_margin(Margin::same(8)).show(ui, |ui| {
                     ui.set_min_width(300.0);
                     ui.label(RichText::new(t("Omiljeni folderi")).strong());
                     ui.add_space(2.0);
