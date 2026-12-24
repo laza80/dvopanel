@@ -26,6 +26,8 @@ pub enum JobKind {
     Extract { archive: PathBuf, items: Vec<String>, base: String, total: u64 },
     /// Pakovanje `sources` u arhivu `dest`.
     Pack { format: PackFormat },
+    /// Dodaje pravo izvršavanja (chmod a+x) na `sources`.
+    MakeExec,
 }
 
 /// Copy/Move: `dest` je odredišni folder.
@@ -122,6 +124,7 @@ impl Job {
             JobKind::Rename => crate::i18n::t("Preimenovanje"),
             JobKind::Extract { .. } => crate::i18n::t("Raspakivanje"),
             JobKind::Pack { .. } => crate::i18n::t("Pakovanje"),
+            JobKind::MakeExec => crate::i18n::t("Dozvola za pokretanje"),
         }
     }
 
@@ -157,6 +160,7 @@ impl Job {
             JobKind::Move => !writable(&self.dest) || self.sources.iter().any(|s| !parent_w(s)),
             JobKind::Delete { .. } => self.sources.iter().any(|s| !parent_w(s)),
             JobKind::Mkdir | JobKind::Rename | JobKind::Pack { .. } => !parent_w(&self.dest),
+            JobKind::MakeExec => self.sources.iter().any(|s| !crate::platform::owns(s)),
             JobKind::Extract { .. } => {
                 let mut d = self.dest.as_path();
                 while !d.exists() {
@@ -197,6 +201,7 @@ impl Job {
                 self.dest.parent().map(Path::to_path_buf).unwrap_or_default()
             }
             JobKind::Extract { .. } => self.dest.clone(),
+            JobKind::MakeExec => self.sources.first().and_then(|s| s.parent()).map(Path::to_path_buf).unwrap_or_default(),
         }
     }
 
@@ -262,6 +267,12 @@ impl Job {
                 }
                 a.push(self.sources[0].clone().into_os_string());
                 a.push(self.dest.clone().into_os_string());
+            }
+            JobKind::MakeExec => {
+                for s in ["chmod", "a+x", "--"] {
+                    push(&mut a, s);
+                }
+                a.extend(self.sources.iter().map(|p| p.clone().into_os_string()));
             }
         }
         a
@@ -426,6 +437,16 @@ pub(crate) fn run_normal(job: &Job, p: &Progress) -> Result<(), OpError> {
             }
             fs::rename(&job.sources[0], &job.dest)
                 .map_err(|e| OpError::io(crate::i18n::t("Ne mogu da preimenujem"), &job.sources[0], e))
+        }
+        JobKind::MakeExec => {
+            for s in &job.sources {
+                let f = fs::File::open(s).map_err(|e| OpError::io(crate::i18n::t("Ne mogu da promenim prava"), s, e))?;
+                let md = f.metadata().map_err(|e| OpError::io(crate::i18n::t("Ne mogu da promenim prava"), s, e))?;
+                let mode = crate::platform::file_mode(&md, s);
+                crate::platform::try_set_mode(&f, mode | 0o111)
+                    .map_err(|e| OpError::io(crate::i18n::t("Ne mogu da promenim prava"), s, e))?;
+            }
+            Ok(())
         }
     }
 }
@@ -719,6 +740,7 @@ impl Job {
             JobKind::Delete { permanent } => format!("delete:{}", *permanent as u8),
             JobKind::Mkdir => "mkdir".into(),
             JobKind::Rename => "rename".into(),
+            JobKind::MakeExec => "makeexec".into(),
             JobKind::Extract { total, .. } => format!("extract:{total}"),
             JobKind::Pack { format } => format!("pack:{}", PackFormat::ALL.iter().position(|f| f == format).unwrap_or(0)),
         };
@@ -760,6 +782,7 @@ impl Job {
             "delete" => JobKind::Delete { permanent: arg == "1" },
             "mkdir" => JobKind::Mkdir,
             "rename" => JobKind::Rename,
+            "makeexec" => JobKind::MakeExec,
             "extract" => JobKind::Extract { archive, items, base, total: arg.parse().unwrap_or(0) },
             "pack" => JobKind::Pack { format: PackFormat::ALL[arg.parse::<usize>().unwrap_or(0).min(3)] },
             _ => return None,

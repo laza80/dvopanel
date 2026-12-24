@@ -94,7 +94,7 @@ Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh 
 |---|---|
 | Tab | prebaci na drugi panel |
 | ↑ ↓ PgUp PgDn Home End | kretanje |
-| Enter | otvori folder / fajl / uđi u arhivu |
+| Enter | otvori folder / fajl / uđi u arhivu; program (ELF ili skripta sa `#!`) se pokreće direktno, a ako nema pravo izvršavanja, Dvopanel ponudi da ga označi kao izvršni (uz lozinku ako fajl nije tvoj) |
 | Shift+Enter | otvori spoljnim programom (npr. arhivu u Ark-u) |
 | Backspace | folder iznad (i izlaz iz arhive) |
 | Insert / Space, Shift+↑↓ | označavanje |

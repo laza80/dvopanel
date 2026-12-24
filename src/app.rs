@@ -32,6 +32,8 @@ enum Dialog {
     NeedRoot { job: Job },
     SudoPass { job: Job, pw: String, error: Option<String>, focus: bool },
     Message { title: String, text: String, retry_root: Option<Job> },
+    /// Program bez prava izvršavanja: ponuda da se označi i pokrene.
+    MakeExec { file: PathBuf },
     Update { version: String },
     Settings,
 }
@@ -268,6 +270,18 @@ impl App {
     }
 
     fn open_external(&mut self, f: &std::path::Path) {
+        // Programi se pokreću direktno (KDE ne dozvoljava pokretanje preko xdg-open).
+        if !crate::platform::IS_WINDOWS && f.is_file() && crate::platform::looks_like_program(f) {
+            let exec = fs::metadata(f).is_ok_and(|m| crate::platform::is_exec(&m, f));
+            if exec {
+                if !crate::platform::run_program(f) {
+                    self.message(t("Greška"), &tr!("Ne mogu da pokrenem „{}”.", f.display()), None);
+                }
+            } else {
+                self.dialog = Dialog::MakeExec { file: f.to_path_buf() };
+            }
+            return;
+        }
         if !crate::platform::open_external(f) {
             self.message(t("Greška"), t("Ne mogu da pokrenem xdg-open."), None);
         }
@@ -1443,6 +1457,38 @@ impl App {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.button(t("U redu")).clicked() || esc || (enter && retry_root.is_none()) {
+                                act = Act::Close;
+                            }
+                        });
+                    });
+                });
+                act
+            }
+            Dialog::MakeExec { file } => {
+                let mut act = Act::Keep;
+                let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                modal("makeexec", &pal).show(&ctx, |ui| {
+                    ui.set_width(480.0);
+                    ui.heading(t("Pokretanje programa"));
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(tr!("„{}” je program, ali nema pravo izvršavanja.\nDa ga označim kao izvršni i pokrenem?", name)).wrap());
+                    if !crate::platform::owns(file) {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(t("Fajl pripada drugom korisniku, pa će biti tražena administratorska lozinka.")).color(pal.weak));
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(Button::new(RichText::new(t("Označi kao izvršni i pokreni")).color(egui::Color32::WHITE)).fill(pal.accent))
+                            .clicked()
+                            || enter
+                        {
+                            let mut j = Job::new(JobKind::MakeExec, vec![file.clone()], file.clone(), Policy::Overwrite);
+                            j.open_after = Some(file.clone());
+                            act = Act::Submit(j);
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button(t("Otkaži")).clicked() || esc {
                                 act = Act::Close;
                             }
                         });

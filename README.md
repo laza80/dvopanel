@@ -84,7 +84,7 @@ To disable: environment variable `DVOPANEL_NO_UPDATE=1`.
 |---|---|
 | Tab | switch panel |
 | ↑ ↓ PgUp PgDn Home End | move |
-| Enter | open folder / file / enter archive |
+| Enter | open folder / file / enter archive; a program (ELF or `#!` script) runs directly, and if it is not executable Dvopanel offers to make it executable (asking for the password if you do not own the file) |
 | Shift+Enter | open with default app (e.g. an archive in Ark) |
 | Backspace | parent folder (and leave archive) |
 | Insert / Space, Shift+↑↓ | select |

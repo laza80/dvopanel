@@ -138,6 +138,60 @@ pub fn set_mode(f: &fs::File, mode: u32) {
     }
 }
 
+/// Kao set_mode, ali vraća grešku.
+pub fn try_set_mode(f: &fs::File, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(fs::Permissions::from_mode(mode & 0o7777))
+    }
+    #[cfg(windows)]
+    {
+        let _ = (f, mode);
+        Ok(())
+    }
+}
+
+/// Da li je trenutni korisnik vlasnik fajla (samo vlasnik sme da menja prava).
+pub fn owns(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let uid = unsafe { libc::geteuid() };
+        uid == 0 || fs::metadata(p).is_ok_and(|m| m.uid() == uid)
+    }
+    #[cfg(windows)]
+    {
+        let _ = p;
+        true
+    }
+}
+
+/// Da li fajl izgleda kao program (Linux: ELF ili skripta sa #!).
+pub fn looks_like_program(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut b = [0u8; 4];
+        let n = fs::File::open(p).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
+        (n == 4 && &b == b"\x7fELF") || (n >= 2 && &b[..2] == b"#!")
+    }
+    #[cfg(windows)]
+    {
+        let _ = p;
+        false
+    }
+}
+
+/// Pokreće program direktno (radni folder = folder programa).
+pub fn run_program(p: &Path) -> bool {
+    let mut c = Command::new(p);
+    if let Some(d) = p.parent() {
+        c.current_dir(d);
+    }
+    spawn(&mut c)
+}
+
 pub fn is_exec(md: &fs::Metadata, path: &Path) -> bool {
     if md.is_dir() {
         return false;
