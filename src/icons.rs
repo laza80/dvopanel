@@ -44,7 +44,7 @@ pub fn paint(p: &Painter, r: Rect, cmd: Cmd, col: Color32) {
             p.line_segment([at(6.8, 6.5), at(7.0, 11.5)], Stroke::new(1.2, col.gamma_multiply(0.7)));
             p.line_segment([at(9.2, 6.5), at(9.0, 11.5)], Stroke::new(1.2, col.gamma_multiply(0.7)));
         }
-        Cmd::Terminal => {
+        Cmd::Terminal | Cmd::ExternalTerminal => {
             p.rect_stroke(rr(1.0, 2.5, 14.0, 11.0), 2.0, s, StrokeKind::Middle);
             p.line_segment([at(4.0, 6.0), at(6.5, 8.0)], s);
             p.line_segment([at(6.5, 8.0), at(4.0, 10.0)], s);

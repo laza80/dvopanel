@@ -1,6 +1,6 @@
 [package]
 name = "dvopanel"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 
 [dependencies]
@@ -8,6 +8,7 @@ bzip2 = "0.6.1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 eframe = "0.38.1"
 flate2 = "1.1.11"
+portable-pty = "0.9"
 raw-window-handle = "0.6"
 sevenz-rust2 = "0.29.0"
 sha2 = "0.11.3"
@@ -16,6 +17,7 @@ tar = "0.4.47"
 trash = "5.4.2"
 unrar = "0.5.8"
 ureq = { version = "3.6.0", features = ["platform-verifier"] }
+vt100 = "0.18"
 xz2 = { version = "0.1.7", features = ["static"] }
 zip = { version = "9.10.0", default-features = false, features = ["deflate", "bzip2", "zstd", "lzma", "time"] }
 zstd = "0.14.5"

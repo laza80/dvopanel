@@ -113,6 +113,11 @@ pub struct App {
     font: Option<PathBuf>,
     font_list: Option<Vec<(String, PathBuf)>>,
     last_zoom: Option<Instant>,
+    /// Ugrađeni terminal (donji panel).
+    term: Option<crate::term::Term>,
+    term_open: bool,
+    term_focus: bool,
+    term_rect: egui::Rect,
     /// Providnost pozadine 0–100 %.
     transparency: u8,
     /// Prozor je otvoren kao providan (menja se tek posle restarta).
@@ -221,6 +226,10 @@ impl App {
             font,
             font_list: None,
             last_zoom: None,
+            term: None,
+            term_open: false,
+            term_focus: false,
+            term_rect: egui::Rect::NOTHING,
             transparency,
             transparent_window,
             blur_ok,
@@ -350,6 +359,14 @@ impl App {
             }
             Cmd::Rename => self.panes[a].start_rename(),
             Cmd::Terminal => {
+                if self.term_open {
+                    self.term_open = false;
+                    self.term_focus = false;
+                } else {
+                    self.open_term();
+                }
+            }
+            Cmd::ExternalTerminal => {
                 let dir = self.panes[a].path.clone();
                 if !crate::platform::open_terminal(&dir) {
                     self.message(t("Greška"), t("Nije pronađen terminal (konsole)."), None);
@@ -1063,9 +1080,71 @@ impl App {
         } else if k(Modifiers::NONE, Key::F8) || k(Modifiers::NONE, Key::Delete) {
             self.exec(Cmd::Delete);
         }
-        if k(Modifiers::NONE, Key::F9) {
+        if k(Modifiers::SHIFT, Key::F9) {
+            self.exec(Cmd::ExternalTerminal);
+        } else if k(Modifiers::NONE, Key::F9) {
             self.exec(Cmd::Terminal);
         }
+        if self.term_open && k(Modifiers::CTRL, Key::Tab) {
+            self.term_focus = true;
+        }
+    }
+
+    /// Folder aktivnog panela (ili početni folder ako je panel u arhivi/rezultatima).
+    fn term_dir(&self) -> PathBuf {
+        let p = &self.panes[self.active];
+        if p.is_fs() { p.path.clone() } else { self.home.clone() }
+    }
+
+    fn open_term(&mut self) {
+        self.term_open = true;
+        self.term_focus = true;
+        if self.term.as_ref().is_none_or(|t| !t.alive()) {
+            let dir = self.term_dir();
+            match crate::term::Term::new(&dir, 12, 100, &self.ctx) {
+                Ok(t) => self.term = Some(t),
+                Err(e) => {
+                    self.term_open = false;
+                    self.message(t("Greška"), &tr!("Ne mogu da pokrenem terminal: {}", e), None);
+                }
+            }
+        }
+    }
+
+    /// Tastatura i fokus ugrađenog terminala. Vraća true ako terminal preuzima tastaturu.
+    fn term_keys(&mut self) -> bool {
+        let ctx = self.ctx.clone();
+        // klik određuje ko ima fokus
+        if let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) {
+            self.term_focus = self.term_open && self.term_rect.contains(p);
+        }
+        if !self.term_open || !self.term_focus {
+            return false;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F9)) {
+            self.exec(Cmd::ExternalTerminal);
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F9)) {
+            self.exec(Cmd::Terminal);
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Tab)) {
+            self.term_focus = false;
+            return true;
+        }
+        let dead = self.term.as_ref().is_none_or(|t| !t.alive());
+        if dead {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+                self.term = None;
+                self.open_term();
+            }
+            return true;
+        }
+        if let Some(t) = &mut self.term {
+            t.handle_input(&ctx);
+        }
+        true
     }
 
     // ------------------------------------------------------------ dijalozi
@@ -2247,7 +2326,8 @@ impl eframe::App for App {
                     m.surrender_focus(id);
                 }
             });
-            if self.diff.is_none() && !self.panes.iter().any(|p| p.is_busy()) {
+            let term_has_keys = self.diff.is_none() && self.term_keys();
+            if !term_has_keys && self.diff.is_none() && !self.panes.iter().any(|p| p.is_busy()) {
                 self.handle_keys();
             }
         }
@@ -2318,6 +2398,37 @@ impl eframe::App for App {
                         cmds.push(c);
                     }
                 });
+            if self.term_open {
+                if self.panes[self.active].is_fs() {
+                    let d = self.panes[self.active].path.clone();
+                    if let Some(t) = &mut self.term {
+                        t.sync_dir(&d);
+                    }
+                }
+                let focused = self.term_focus;
+                Panel::bottom("terminal")
+                    .resizable(true)
+                    .default_size(230.0)
+                    .size_range(90.0..=900.0)
+                    .show_separator_line(false)
+                    .frame(Frame::new().fill(pal.bg).inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 0 }))
+                    .show(ui, |ui| {
+                        let r = ui.available_rect_before_wrap();
+                        ui.painter().rect_filled(r, 6.0, pal.pane);
+                        ui.painter().rect_stroke(
+                            r,
+                            6.0,
+                            egui::Stroke::new(1.0, if focused { pal.accent } else { pal.pane_border }),
+                            egui::StrokeKind::Inside,
+                        );
+                        self.term_rect = r;
+                        if let Some(t) = &mut self.term {
+                            t.ui(ui, &pal, focused, 13.0);
+                        }
+                    });
+            } else {
+                self.term_rect = egui::Rect::NOTHING;
+            }
         }
 
         let mut activate: Option<usize> = None;

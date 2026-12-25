@@ -27,6 +27,7 @@ pub enum Cmd {
     DeletePermanent,
     Mkdir,
     Terminal,
+    ExternalTerminal,
     Open,
     OpenExternal,
     CopyPath,
@@ -1460,7 +1461,8 @@ impl Pane {
                     }
                     ui.separator();
                     item(ui, t("Novi folder"), "F7", Cmd::Mkdir);
-                    item(ui, t("Terminal ovde"), "F9", Cmd::Terminal);
+                    item(ui, t("Terminal"), "F9", Cmd::Terminal);
+                    item(ui, t("Spoljni terminal ovde"), "Shift+F9", Cmd::ExternalTerminal);
                 });
             });
             let r = area.response.rect;

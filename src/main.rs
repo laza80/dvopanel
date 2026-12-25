@@ -11,6 +11,7 @@ mod ops;
 mod platform;
 mod pane;
 mod search;
+mod term;
 mod theme;
 mod update;
 mod util;

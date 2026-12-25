@@ -104,7 +104,9 @@ Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh 
 | F5 / F6 | kopiraj / premesti u drugi panel (iz arhive: raspakuj) |
 | F7 | novi folder |
 | F8 ili Del / Shift+Del | u otpad / trajno |
-| F9 | Konsole u trenutnom folderu |
+| F9 | ugrađeni terminal (prikaži / sakrij); prati folder aktivnog panela |
+| Ctrl+Tab | fokus: terminal ⇄ paneli (ili klik mišem) |
+| Shift+F9 | spoljni terminal (Konsole / Windows Terminal) u trenutnom folderu |
 | **kucanje slova, Ctrl+F** | filter po imenu (`*.jpg` ili deo imena), Esc ga uklanja |
 | **Alt+F7 / Ctrl+Shift+F** | pretraga po imenu i sadržaju |
 | **Ctrl+K** | poređenje sadržaja dva fajla |
