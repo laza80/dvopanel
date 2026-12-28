@@ -50,6 +50,25 @@ pub fn paint(p: &Painter, r: Rect, cmd: Cmd, col: Color32) {
             p.line_segment([at(6.5, 8.0), at(4.0, 10.0)], s);
             p.line_segment([at(8.0, 10.5), at(11.5, 10.5)], s);
         }
+        Cmd::View => {
+            // oko
+            let n = 14;
+            let top: Vec<Pos2> = (0..=n).map(|i| { let x = i as f32 / n as f32; at(1.5 + 13.0 * x, 8.0 - 4.2 * (std::f32::consts::PI * x).sin()) }).collect();
+            let bot: Vec<Pos2> = (0..=n).map(|i| { let x = i as f32 / n as f32; at(1.5 + 13.0 * x, 8.0 + 4.2 * (std::f32::consts::PI * x).sin()) }).collect();
+            p.add(eframe::egui::Shape::line(top, s));
+            p.add(eframe::egui::Shape::line(bot, s));
+            p.circle_stroke(at(8.0, 8.0), 2.2 * u, s);
+            let _ = c;
+        }
+        Cmd::Edit => {
+            // olovka
+            p.line_segment([at(3.0, 13.0), at(4.0, 9.8)], s);
+            p.line_segment([at(3.0, 13.0), at(6.2, 12.0)], s);
+            p.line_segment([at(4.0, 9.8), at(11.5, 2.3)], s);
+            p.line_segment([at(6.2, 12.0), at(13.7, 4.5)], s);
+            p.line_segment([at(11.5, 2.3), at(13.7, 4.5)], s);
+            p.line_segment([at(10.0, 3.8), at(12.2, 6.0)], Stroke::new(1.2, col.gamma_multiply(0.6)));
+        }
         Cmd::Search => {
             p.circle_stroke(at(6.5, 6.5), 4.5 * u, s);
             p.line_segment([at(10.0, 10.0), at(14.5, 14.5)], Stroke::new(2.0, col));

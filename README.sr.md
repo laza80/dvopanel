@@ -104,6 +104,7 @@ Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh 
 | F5 / F6 | kopiraj / premesti u drugi panel (iz arhive: raspakuj) |
 | F7 | novi folder |
 | F8 ili Del / Shift+Del | u otpad / trajno |
+| F3 / F4 | pregled / izmena fajla kao teksta (Ctrl+F traži, F3 sledeće, Ctrl+S čuva; za sistemske fajlove traži lozinku) |
 | F9 | ugrađeni terminal (prikaži / sakrij); prati folder aktivnog panela |
 | Ctrl+Tab | fokus: terminal ⇄ paneli (ili klik mišem) |
 | Shift+F9 | spoljni terminal (Konsole / Windows Terminal) u trenutnom folderu |

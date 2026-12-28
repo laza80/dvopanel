@@ -15,7 +15,7 @@ use eframe::egui::{
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -104,6 +104,8 @@ pub struct App {
     clip: Option<Clip>,
     search: SearchUi,
     diff: Option<DiffView>,
+    /// Ugrađeni pregled/izmena fajla.
+    editor: Option<crate::editor::Editor>,
     home: PathBuf,
     has_pkexec: bool,
     saved_state: String,
@@ -217,6 +219,7 @@ impl App {
             clip: None,
             search: SearchUi { subdirs: true, ..Default::default() },
             diff: None,
+            editor: None,
             home,
             has_pkexec: util::find_in_path("pkexec").is_some(),
             saved_state: String::new(),
@@ -441,6 +444,23 @@ impl App {
                 }
                 let dest = if self.panes[other].is_fs() { &self.panes[other].path } else { &self.panes[a].path };
                 self.dialog = Dialog::Unpack { archives, dest: dest.display().to_string(), subfolder: true, overwrite: false };
+            }
+            Cmd::View | Cmd::Edit => {
+                let edit = c == Cmd::Edit;
+                let p = &self.panes[a];
+                if !p.is_fs() {
+                    self.message(t("Pregled"), t("Pregled i izmena rade samo za fajlove na disku (ne unutar arhive)."), None);
+                    return;
+                }
+                let Some(e) = p.cursor_entry() else { return };
+                if e.is_dir {
+                    return;
+                }
+                let path = e.path.clone();
+                match crate::editor::Editor::open(&path, edit) {
+                    Ok(ed) => self.editor = Some(ed),
+                    Err(err) => self.message(t("Greška"), &tr!("Ne mogu da otvorim „{}”: {}", path.display(), err), None),
+                }
             }
             Cmd::Compare => self.compare_files(),
             Cmd::CompareDirs => self.compare_dirs(),
@@ -1080,6 +1100,12 @@ impl App {
         } else if k(Modifiers::NONE, Key::F8) || k(Modifiers::NONE, Key::Delete) {
             self.exec(Cmd::Delete);
         }
+        if k(Modifiers::NONE, Key::F3) {
+            self.exec(Cmd::View);
+        }
+        if k(Modifiers::NONE, Key::F4) {
+            self.exec(Cmd::Edit);
+        }
         if k(Modifiers::SHIFT, Key::F9) {
             self.exec(Cmd::ExternalTerminal);
         } else if k(Modifiers::NONE, Key::F9) {
@@ -1087,6 +1113,49 @@ impl App {
         }
         if self.term_open && k(Modifiers::CTRL, Key::Tab) {
             self.term_focus = true;
+        }
+    }
+
+    /// Čuva fajl iz editora; ako nema prava upisa, čuva preko administratorskog režima.
+    fn save_editor(&mut self) {
+        let Some(ed) = &mut self.editor else { return };
+        let close = ed.close_after_save();
+        let path = ed.path.clone();
+        let data = ed.bytes();
+        match std::fs::write(&path, &data) {
+            Ok(()) => {
+                ed.mark_saved(t("Sačuvano."));
+                if close {
+                    self.editor = None;
+                    self.reload_all();
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                // privremena kopija sa istim imenom, pa kopiranje preko originala kao administrator
+                let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+                let tmp = match crate::util::temp_dir() {
+                    Ok(d) => d.join(&name),
+                    Err(e) => {
+                        self.message(t("Greška"), &e.to_string(), None);
+                        return;
+                    }
+                };
+                if let Err(e) = std::fs::write(&tmp, &data) {
+                    self.message(t("Greška"), &e.to_string(), None);
+                    return;
+                }
+                // zadrži prava originala (npr. izvršni skript)
+                if let Ok(md) = std::fs::metadata(&path) {
+                    let _ = std::fs::set_permissions(&tmp, md.permissions());
+                }
+                ed.mark_saved(t("Sačuvano kao administrator."));
+                if close {
+                    self.editor = None;
+                }
+                let dest = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                self.submit(Job::new(JobKind::Copy, vec![tmp], dest, Policy::Overwrite));
+            }
+            Err(e) => self.message(t("Greška"), &tr!("Ne mogu da sačuvam „{}”: {}", path.display(), e), None),
         }
     }
 
@@ -1921,6 +1990,8 @@ impl App {
             ui.spacing_mut().item_spacing.x = 4.0;
             let groups: [&[(&str, &str, Cmd)]; 2] = [
                 &[
+                    ("F3", t("Pregled"), Cmd::View),
+                    ("F4", t("Izmeni"), Cmd::Edit),
                     ("F2", t("Preimenuj"), Cmd::Rename),
                     ("F5", t("Kopiraj"), Cmd::Copy),
                     ("F6", t("Premesti"), Cmd::Move),
@@ -2326,8 +2397,9 @@ impl eframe::App for App {
                     m.surrender_focus(id);
                 }
             });
-            let term_has_keys = self.diff.is_none() && self.term_keys();
-            if !term_has_keys && self.diff.is_none() && !self.panes.iter().any(|p| p.is_busy()) {
+            let overlay = self.diff.is_some() || self.editor.is_some();
+            let term_has_keys = !overlay && self.term_keys();
+            if !term_has_keys && !overlay && !self.panes.iter().any(|p| p.is_busy()) {
                 self.handle_keys();
             }
         }
@@ -2335,7 +2407,7 @@ impl eframe::App for App {
         let pal = self.pal();
         let mut cmds: Vec<Cmd> = Vec::new();
         // bočni tasteri miša: nazad / napred u panelu ispod miša (ili aktivnom)
-        if idle && self.diff.is_none() {
+        if idle && self.diff.is_none() && self.editor.is_none() {
             let (b, f, pos) = self.ctx.input(|i| {
                 (
                     i.pointer.button_pressed(PointerButton::Extra1),
@@ -2389,7 +2461,7 @@ impl eframe::App for App {
             .frame(Frame::new().fill(pal.title).inner_margin(Margin { left: 8, right: 0, top: 0, bottom: 0 }))
             .show(ui, |ui| self.title_bar(ui, &pal));
 
-        if self.diff.is_none() {
+        if self.diff.is_none() && self.editor.is_none() {
             Panel::bottom("fkeys")
                 .show_separator_line(false)
                 .frame(Frame::new().fill(pal.bg).inner_margin(Margin::symmetric(10, 8)))
@@ -2433,6 +2505,7 @@ impl eframe::App for App {
 
         let mut activate: Option<usize> = None;
         let mut outs_all: Vec<(usize, PaneOut)> = Vec::new();
+        let mut ed_out = crate::editor::Out::None;
         {
             let panes = &mut self.panes;
             let drives = &self.drives;
@@ -2441,15 +2514,21 @@ impl eframe::App for App {
             let active = self.active;
             let sh = self.show_hidden;
             let diff = &mut self.diff;
+            let editor = &mut self.editor;
+            let ed_out = &mut ed_out;
             // kod providnosti pozadina se crta samo između panela, da se slojevi ne sabiraju
-            let central_fill = if self.transparent_window && diff.is_none() { egui::Color32::TRANSPARENT } else { pal.bg };
+            let central_fill = if self.transparent_window && diff.is_none() && editor.is_none() { egui::Color32::TRANSPARENT } else { pal.bg };
             let central = CentralPanel::default()
-                .frame(Frame::new().fill(central_fill).inner_margin(Margin { left: 10, right: 10, top: 8, bottom: if diff.is_some() { 10 } else { 2 } }))
+                .frame(Frame::new().fill(central_fill).inner_margin(Margin { left: 10, right: 10, top: 8, bottom: if diff.is_some() || editor.is_some() { 10 } else { 2 } }))
                 .show(ui, |ui| {
                     if let Some(d) = diff {
                         if d.ui(ui, &pal) {
                             *diff = None;
                         }
+                        return;
+                    }
+                    if let Some(e) = editor {
+                        *ed_out = e.ui(ui, &pal);
                         return;
                     }
                     ui.columns(2, |cols| {
@@ -2479,6 +2558,14 @@ impl eframe::App for App {
                     }
                 }
             }
+        }
+        match ed_out {
+            crate::editor::Out::None => {}
+            crate::editor::Out::Close => {
+                self.editor = None;
+                self.reload_all();
+            }
+            crate::editor::Out::Save => self.save_editor(),
         }
         for (k, o) in outs_all {
             match o {

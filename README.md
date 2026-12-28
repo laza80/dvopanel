@@ -94,6 +94,7 @@ To disable: environment variable `DVOPANEL_NO_UPDATE=1`.
 | F5 / F6 | copy / move to other panel (from an archive: extract) |
 | F7 | new folder |
 | F8 or Del / Shift+Del | to trash / permanently |
+| F3 / F4 | view / edit a file as text (Ctrl+F find, F3 next, Ctrl+S save; asks for the password for system files) |
 | F9 | built-in terminal (show / hide); follows the active panel folder |
 | Ctrl+Tab | focus: terminal ⇄ panels (or click) |
 | Shift+F9 | external terminal (Konsole / Windows Terminal) in the current folder |

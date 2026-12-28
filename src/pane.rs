@@ -28,6 +28,8 @@ pub enum Cmd {
     Mkdir,
     Terminal,
     ExternalTerminal,
+    View,
+    Edit,
     Open,
     OpenExternal,
     CopyPath,
@@ -1456,6 +1458,10 @@ impl Pane {
                         }
                         if !matches!(item_kind, Some((_, true, _))) {
                             item(ui, t("Uporedi sadržaj"), "Ctrl+K", Cmd::Compare);
+                        }
+                        if !matches!(item_kind, Some((_, true, _))) {
+                            item(ui, t("Pregled"), "F3", Cmd::View);
+                            item(ui, t("Izmeni"), "F4", Cmd::Edit);
                         }
                         item(ui, t("Kopiraj putanju"), "", Cmd::CopyPath);
                     }

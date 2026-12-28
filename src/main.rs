@@ -5,6 +5,7 @@ mod i18n;
 mod app;
 mod archive;
 mod diff;
+mod editor;
 mod drives;
 mod icons;
 mod ops;
