@@ -118,6 +118,10 @@ struct RDrag {
 }
 
 pub struct Pane {
+    #[cfg(test)]
+    test_drive_rect: egui::Rect,
+    #[cfg(test)]
+    test_root_rect: egui::Rect,
     pub path: PathBuf,
     pub loc: Loc,
     all: Vec<Entry>,
@@ -161,6 +165,10 @@ pub struct Pane {
 impl Pane {
     pub fn new(path: PathBuf, show_hidden: bool) -> Self {
         let mut p = Pane {
+            #[cfg(test)]
+            test_drive_rect: egui::Rect::NOTHING,
+            #[cfg(test)]
+            test_root_rect: egui::Rect::NOTHING,
             path,
             loc: Loc::Fs,
             all: Vec::new(),
@@ -838,7 +846,12 @@ impl Pane {
                 for (i, d) in drives.iter().enumerate() {
                     let on = !at_home && Some(i) == cur_drive;
                     let tip = tr!("{}\nSlobodno {} od {}", d.mount.display(), human_size(d.free), human_size(d.total));
-                    if drive_button(ui, &d.label, on, pal).on_hover_text(tip).clicked() {
+                    let r = drive_button(ui, &d.label, on, pal).on_hover_text(tip);
+                    #[cfg(test)]
+                    if Some(i) == cur_drive {
+                        self.test_drive_rect = r.rect;
+                    }
+                    if r.clicked() {
                         nav = Some(d.mount.clone());
                     }
                 }
@@ -920,22 +933,7 @@ impl Pane {
                     _ => self.path.clone(),
                 };
                 // delovi putanje: (oznaka, puna putanja); radi i za "/" i za "C:\\"
-                let mut crumbs: Vec<(String, PathBuf)> = Vec::new();
-                let mut acc = PathBuf::new();
-                for c in fs_path.components() {
-                    acc.push(c.as_os_str());
-                    match c {
-                        std::path::Component::Prefix(p) => crumbs.push((p.as_os_str().to_string_lossy().into_owned(), acc.clone())),
-                        std::path::Component::RootDir => {
-                            if let Some(last) = crumbs.last_mut() {
-                                last.1 = acc.clone(); // "C:" + "\\" = koren diska
-                            } else {
-                                crumbs.push(("/".into(), acc.clone()));
-                            }
-                        }
-                        other => crumbs.push((other.as_os_str().to_string_lossy().into_owned(), acc.clone())),
-                    }
-                }
+                let crumbs = path_crumbs(&fs_path);
                 let inner_parts: Vec<String> = match &self.loc {
                     Loc::Archive { inner, .. } if !inner.is_empty() => inner.split('/').map(String::from).collect(),
                     _ => vec![],
@@ -945,7 +943,25 @@ impl Pane {
                 for (i, (label, full)) in crumbs.into_iter().enumerate() {
                     let last = i + 1 == total;
                     let is_arc = self.is_archive() && i + 1 == n_fs;
-                    if crumb(ui, label, last, if is_arc { pal.sel_text } else { pal.weak }) {
+                    // prvi deo je koren diska ("/" ili "C:"): pravo dugme, veće za klik
+                    let clicked = if i == 0 {
+                        let r = ui
+                            .add(
+                                Button::new(RichText::new(label).color(if last { pal.text } else { pal.weak }).strong())
+                                    .fill(pal.button)
+                                    .corner_radius(5)
+                                    .min_size(egui::vec2(24.0, 0.0)),
+                            )
+                            .on_hover_text(t("Koren diska"));
+                        #[cfg(test)]
+                        {
+                            self.test_root_rect = r.rect;
+                        }
+                        r.clicked()
+                    } else {
+                        crumb(ui, label, last, if is_arc { pal.sel_text } else { pal.weak })
+                    };
+                    if clicked {
                         if last {
                             self.start_path_edit();
                         } else if is_arc {
@@ -1573,6 +1589,27 @@ fn sel_range(name: &str, mode: u8) -> (usize, usize) {
     }
 }
 
+/// Delovi putanje: (oznaka, puna putanja); radi i za "/" i za "C:\\".
+fn path_crumbs(p: &Path) -> Vec<(String, PathBuf)> {
+    let mut crumbs: Vec<(String, PathBuf)> = Vec::new();
+    let mut acc = PathBuf::new();
+    for c in p.components() {
+        acc.push(c.as_os_str());
+        match c {
+            std::path::Component::Prefix(p) => crumbs.push((p.as_os_str().to_string_lossy().into_owned(), acc.clone())),
+            std::path::Component::RootDir => {
+                if let Some(last) = crumbs.last_mut() {
+                    last.1 = acc.clone(); // "C:" + "\\" = koren diska
+                } else {
+                    crumbs.push(("/".into(), acc.clone()));
+                }
+            }
+            other => crumbs.push((other.as_os_str().to_string_lossy().into_owned(), acc.clone())),
+        }
+    }
+    crumbs
+}
+
 fn drive_button(ui: &mut Ui, label: &str, on: bool, pal: &Palette) -> egui::Response {
     let txt = RichText::new(label).size(13.0).color(if on { egui::Color32::WHITE } else { pal.text });
     let b = Button::new(txt)
@@ -1580,4 +1617,60 @@ fn drive_button(ui: &mut Ui, label: &str, on: bool, pal: &Palette) -> egui::Resp
         .stroke(Stroke::new(1.0, if on { pal.accent } else { pal.pane_border }))
         .corner_radius(6);
     ui.add(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Event, PointerButton, Pos2, RawInput};
+
+    fn frame(ctx: &egui::Context, p: &mut Pane, drives: &[Drive], events: Vec<Event>) {
+        let pal = crate::theme::palette(true, false);
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut done = false;
+        let mut o = ctx.run_ui(input, |ui| {
+            if !done {
+                p.ui(ui, "left", true, &pal, drives, &[], Path::new("nema"), false);
+                done = true;
+            }
+        });
+        o.textures_delta.clear();
+    }
+
+    fn click(ctx: &egui::Context, p: &mut Pane, drives: &[Drive], pos: Pos2) {
+        let b = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(ctx, p, drives, vec![Event::PointerMoved(pos)]);
+        frame(ctx, p, drives, vec![b(true)]);
+        frame(ctx, p, drives, vec![b(false)]);
+        frame(ctx, p, drives, vec![]);
+    }
+
+    /// Klik na dugme diska i na slovo diska u putanji vodi u koren (C:\\ odnosno /).
+    #[test]
+    fn klik_na_disk_vodi_u_koren() {
+        let deep = std::env::current_dir().unwrap().join("src");
+        let root = deep.ancestors().last().unwrap().to_path_buf();
+        let mut drives = crate::drives::list();
+        if drive_of(&drives, &deep).map(|i| drives[i].mount.clone()) != Some(root.clone()) {
+            drives = vec![Drive { label: "test".into(), mount: root.clone(), free: 0, total: 0, removable: false }];
+        }
+        eprintln!("diskovi: {:?}", drives.iter().map(|d| (&d.label, &d.mount)).collect::<Vec<_>>());
+        for kind in ["dugme", "putanja"] {
+            let ctx = egui::Context::default();
+            let _ = crate::theme::load_fonts(&ctx, None);
+            let mut p = Pane::new(deep.clone(), false);
+            frame(&ctx, &mut p, &drives, vec![]);
+            frame(&ctx, &mut p, &drives, vec![]);
+            let r = if kind == "dugme" { p.test_drive_rect } else { p.test_root_rect };
+            assert!(r.is_positive(), "{kind}: nije nacrtano");
+            click(&ctx, &mut p, &drives, r.center());
+            assert_eq!(p.path, root, "{kind}");
+            assert!(p.error.is_none() && !p.entries.is_empty(), "{kind}: {:?}", p.error);
+            eprintln!("{kind}: {} -> {}", deep.display(), p.path.display());
+        }
+    }
 }

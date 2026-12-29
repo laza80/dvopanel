@@ -222,6 +222,8 @@ const EN: &[(&str, &str)] = &[
     ("Sačuvaj i zatvori", "Save and close"),
     ("Sačuvano kao administrator.", "Saved as administrator."),
     ("Sačuvano.", "Saved."),
+    ("Koren diska", "Drive root"),
+    ("Nije sačuvano.", "Not saved."),
     ("Terminal", "Terminal"),
     ("Traži  (Ctrl+F)", "Find  (Ctrl+F)"),
     ("Traži:", "Find:"),

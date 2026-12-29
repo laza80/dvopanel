@@ -125,9 +125,17 @@ impl Editor {
         if self.crlf { self.text.replace('\n', "\r\n").into_bytes() } else { self.text.clone().into_bytes() }
     }
 
-    pub fn mark_saved(&mut self, msg: &str) {
-        self.saved = self.text.clone();
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn mark_saved(&mut self, text: String, msg: &str) {
+        self.saved = text;
         self.status = Some(msg.to_string());
+    }
+
+    pub fn set_status(&mut self, msg: Option<&str>) {
+        self.status = msg.map(String::from);
     }
 
     fn find_next(&mut self, back: bool) {
@@ -163,9 +171,10 @@ impl Editor {
         self.text.char_indices().nth(c).map(|(b, _)| b).unwrap_or(self.text.len())
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, pal: &Palette) -> Out {
+    /// `blocked`: iznad editora je dijalog, pa prečice pripadaju njemu.
+    pub fn ui(&mut self, ui: &mut Ui, pal: &Palette, blocked: bool) -> Out {
         let mut out = Out::None;
-        let (save, esc, find, next, prev) = ui.input_mut(|i| {
+        let (save, esc, find, next, prev) = if blocked { Default::default() } else { ui.input_mut(|i| {
             (
                 i.consume_key(Modifiers::CTRL, Key::S),
                 i.consume_key(Modifiers::NONE, Key::Escape),
@@ -173,7 +182,7 @@ impl Editor {
                 i.consume_key(Modifiers::NONE, Key::F3),
                 i.consume_key(Modifiers::SHIFT, Key::F3),
             )
-        });
+        }) };
         if save && self.dirty() {
             out = Out::Save;
         }

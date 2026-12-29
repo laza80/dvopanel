@@ -101,6 +101,8 @@ pub struct App {
     dialog: Dialog,
     running: Option<Running>,
     queue: Vec<Job>,
+    /// Čuvanje iz editora preko administratora: (privremeni fajl, sačuvan tekst, zatvori posle).
+    editor_save: Option<(PathBuf, String, bool)>,
     clip: Option<Clip>,
     search: SearchUi,
     diff: Option<DiffView>,
@@ -216,6 +218,7 @@ impl App {
             dialog: Dialog::None,
             running: None,
             queue: Vec::new(),
+            editor_save: None,
             clip: None,
             search: SearchUi { subdirs: true, ..Default::default() },
             diff: None,
@@ -900,6 +903,16 @@ impl App {
         }
         match result {
             Ok(()) => {
+                if let Some((tmp, text, close)) = self.editor_save.take_if(|s| r.job.sources.first() == Some(&s.0)) {
+                    if let Some(d) = tmp.parent() {
+                        let _ = std::fs::remove_dir_all(d);
+                    }
+                    if close {
+                        self.editor = None;
+                    } else if let Some(ed) = &mut self.editor {
+                        ed.mark_saved(text, t("Sačuvano kao administrator."));
+                    }
+                }
                 if let Some(f) = &r.job.open_after {
                     let f = f.clone();
                     self.open_external(&f);
@@ -1120,11 +1133,14 @@ impl App {
     fn save_editor(&mut self) {
         let Some(ed) = &mut self.editor else { return };
         let close = ed.close_after_save();
-        let path = ed.path.clone();
+        ed.set_status(None);
+        // simbolička veza: menja se fajl na koji pokazuje, ne sama veza
+        let path = std::fs::canonicalize(&ed.path).unwrap_or_else(|_| ed.path.clone());
         let data = ed.bytes();
         match std::fs::write(&path, &data) {
             Ok(()) => {
-                ed.mark_saved(t("Sačuvano."));
+                let text = ed.text().to_string();
+                ed.mark_saved(text, t("Sačuvano."));
                 if close {
                     self.editor = None;
                     self.reload_all();
@@ -1148,10 +1164,9 @@ impl App {
                 if let Ok(md) = std::fs::metadata(&path) {
                     let _ = std::fs::set_permissions(&tmp, md.permissions());
                 }
-                ed.mark_saved(t("Sačuvano kao administrator."));
-                if close {
-                    self.editor = None;
-                }
+                // „sačuvano“ se potvrđuje tek kad kopiranje uspe (poll_running)
+                ed.set_status(Some(t("Nije sačuvano.")));
+                self.editor_save = Some((tmp.clone(), ed.text().to_string(), close));
                 let dest = path.parent().map(Path::to_path_buf).unwrap_or_default();
                 self.submit(Job::new(JobKind::Copy, vec![tmp], dest, Policy::Overwrite));
             }
@@ -2515,6 +2530,7 @@ impl eframe::App for App {
             let sh = self.show_hidden;
             let diff = &mut self.diff;
             let editor = &mut self.editor;
+            let blocked = !matches!(self.dialog, Dialog::None) || self.running.is_some();
             let ed_out = &mut ed_out;
             // kod providnosti pozadina se crta samo između panela, da se slojevi ne sabiraju
             let central_fill = if self.transparent_window && diff.is_none() && editor.is_none() { egui::Color32::TRANSPARENT } else { pal.bg };
@@ -2528,7 +2544,7 @@ impl eframe::App for App {
                         return;
                     }
                     if let Some(e) = editor {
-                        *ed_out = e.ui(ui, &pal);
+                        *ed_out = e.ui(ui, &pal, blocked);
                         return;
                     }
                     ui.columns(2, |cols| {
