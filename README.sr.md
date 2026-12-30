@@ -90,6 +90,8 @@ Kompajliranje ručno: `cargo build --release` (Rust: https://rustup.rs), pa `sh 
 
 ## Tastatura
 
+Dugme svakog diska prikazuje slobodan prostor i trakicu popunjenosti (crveno ispod 10 % slobodnog).
+
 | Taster | Radnja |
 |---|---|
 | Tab | prebaci na drugi panel |

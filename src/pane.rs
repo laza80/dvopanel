@@ -846,7 +846,7 @@ impl Pane {
                 for (i, d) in drives.iter().enumerate() {
                     let on = !at_home && Some(i) == cur_drive;
                     let tip = tr!("{}\nSlobodno {} od {}", d.mount.display(), human_size(d.free), human_size(d.total));
-                    let r = drive_button(ui, &d.label, on, pal).on_hover_text(tip);
+                    let r = disk_button(ui, d, on, pal).on_hover_text(tip);
                     #[cfg(test)]
                     if Some(i) == cur_drive {
                         self.test_drive_rect = r.rect;
@@ -1422,8 +1422,10 @@ impl Pane {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if self.is_archive() {
                         ui.label(RichText::new(t("arhiva · samo za čitanje")).small().color(pal.sel_text));
-                    } else if let Some(d) = cur_drive.and_then(|i| drives.get(i)) {
-                        ui.label(RichText::new(tr!("slobodno {} od {}", human_size(d.free), human_size(d.total))).small().color(pal.weak));
+                    } else if let Some(d) = cur_drive.and_then(|i| drives.get(i)).filter(|d| d.total > 0) {
+                        ui.label(RichText::new(tr!("slobodno {} od {}", human_size(d.free), human_size(d.total)))
+                            .size(12.5)
+                            .color(if low_space(d) { pal.danger } else { pal.text }));
                     }
                 });
             });
@@ -1587,6 +1589,40 @@ fn sel_range(name: &str, mode: u8) -> (usize, usize) {
         (2, Some(d)) => (d + 1, len),
         _ => (0, len),
     }
+}
+
+/// Manje od 10 % slobodno.
+fn low_space(d: &Drive) -> bool {
+    d.total > 0 && d.free < d.total / 10
+}
+
+/// Dugme diska: oznaka, slobodan prostor i trakica popunjenosti.
+fn disk_button(ui: &mut Ui, d: &Drive, on: bool, pal: &Palette) -> egui::Response {
+    if d.total == 0 {
+        return drive_button(ui, &d.label, on, pal); // prazan CD i sl.
+    }
+    let low = low_space(d);
+    let white = egui::Color32::WHITE;
+    let mut job = egui::text::LayoutJob::default();
+    let fmt = |size: f32, color| egui::TextFormat { font_id: egui::FontId::proportional(size), color, valign: Align::Center, ..Default::default() };
+    job.append(&d.label, 0.0, fmt(13.0, if on { white } else { pal.text }));
+    let c = if on { white.gamma_multiply(0.85) } else if low { pal.danger } else { pal.weak };
+    job.append(&human_size(d.free), 7.0, fmt(11.0, c));
+    let b = Button::new(job)
+        .fill(if on { pal.accent } else { pal.button })
+        .stroke(Stroke::new(1.0, if on { pal.accent } else { pal.pane_border }))
+        .corner_radius(6);
+    let r = ui.add(b);
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(r.rect.left() + 7.0, r.rect.bottom() - 4.0),
+        egui::pos2(r.rect.right() - 7.0, r.rect.bottom() - 2.0),
+    );
+    let used = 1.0 - (d.free as f64 / d.total as f64).clamp(0.0, 1.0) as f32;
+    let col = if low { pal.danger } else if on { white } else { pal.accent };
+    let p = ui.painter();
+    p.rect_filled(bar, 1.0, if on { white.gamma_multiply(0.3) } else { pal.pane_border });
+    p.rect_filled(bar.with_max_x(bar.left() + bar.width() * used), 1.0, col);
+    r
 }
 
 /// Delovi putanje: (oznaka, puna putanja); radi i za "/" i za "C:\\".

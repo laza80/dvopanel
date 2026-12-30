@@ -80,6 +80,8 @@ To disable: environment variable `DVOPANEL_NO_UPDATE=1`.
 
 ## Keyboard
 
+Each drive button shows free space and a usage bar (red below 10 % free).
+
 | Key | Action |
 |---|---|
 | Tab | switch panel |
